@@ -1,0 +1,725 @@
+<!DOCTYPE html>
+<html>
+  <head>
+    <base target="_top">
+  </head>
+  <body>
+    <!-- OSCAR: floating 3D assistant. Include in index.html with <?!= include('oscar'); ?> just before </body> -->
+<style>
+#oscar{--on:#142C60;--ob:#3978D6;--ol:#EAF2FF;--obg:#F7F9FC;--ot:#1b2a4a;--om:#667599;--oln:#dbe5f6;--ow:#fff;position:fixed;right:18px;bottom:18px;z-index:60;display:flex;flex-direction:column;align-items:flex-end;gap:8px;font-family:var(--body,system-ui,sans-serif);pointer-events:none}
+[data-theme=dark] #oscar{--on:#a9c0ff;--ob:#6f9bff;--ol:#2a3552;--obg:#1b1b1b;--ot:#ececec;--om:#a6a6a6;--oln:#383838;--ow:#262626}
+#oscar>*{pointer-events:auto}
+#oscar[hidden],#oscar [hidden]{display:none!important}
+body.oscar-on #toasts{right:auto;left:16px}
+
+/* ---- State A: floating robot ---- */
+.o-bot{border:0;background:none;padding:0;cursor:pointer;width:var(--os,112px);height:var(--os,112px);filter:drop-shadow(0 14px 12px rgba(40,60,130,.28));font-size:48px;transition:opacity .28s ease,transform .28s ease;transform-origin:50% 100%}
+.o-bot canvas{width:100%;height:100%;display:block}
+.o-bot.away{position:absolute;right:0;bottom:0;opacity:0;transform:scale(.55) translateY(14px);pointer-events:none}
+.o-bubble{max-width:240px;background:var(--ow);color:var(--ot);border:1px solid var(--oln);border-radius:18px 18px 4px 18px;padding:10px 14px;font-size:14px;line-height:1.45;box-shadow:0 8px 30px rgba(20,44,96,.16);cursor:pointer;animation:oPop .25s ease}
+@keyframes oPop{from{opacity:0;transform:translateY(8px) scale(.94)}}
+@keyframes oOpen{from{opacity:0;transform:translateY(16px) scale(.93)}}
+@keyframes oIn{from{opacity:0;transform:translateY(8px)}}
+@keyframes oAv{from{opacity:0;transform:scale(.7)}}
+
+/* ---- State B: chat panel ---- */
+.o-panel{position:relative;width:min(392px,calc(100vw - 24px));height:min(600px,calc(100dvh - 48px));display:flex;flex-direction:column;background:var(--obg);color:var(--ot);border:1px solid var(--oln);border-radius:22px;box-shadow:0 18px 50px rgba(20,44,96,.28);overflow:hidden;transform-origin:100% 100%;animation:oOpen .28s cubic-bezier(.2,.8,.2,1);transition:width .25s ease,height .25s ease,opacity .19s ease,transform .19s ease}
+.o-panel.out{opacity:0;transform:translateY(10px) scale(.96)}
+.o-panel.max{width:min(780px,calc(100vw - 24px));height:min(calc(100dvh - 36px),840px)}
+.o-panel.min{height:auto}.o-panel.min .o-body{display:none}
+.o-head{display:flex;align-items:center;gap:10px;padding:12px 12px 12px 14px;background:linear-gradient(135deg,#142C60,#1f4a9c);color:#fff}
+[data-theme=dark] .o-head{background:linear-gradient(135deg,#1c3a80,#2a56b8)}
+.o-avw{position:relative;width:46px;height:46px;flex:none}
+.o-av{width:46px;height:46px;border-radius:50%;overflow:hidden;background:radial-gradient(circle at 50% 35%,#fff,#cfe0ff 75%);border:2px solid rgba(255,255,255,.55);display:grid;place-items:center;font-size:24px}
+.o-av canvas{width:100%;height:100%;display:block;animation:oAv .3s ease}
+.o-dot{position:absolute;right:0;bottom:0;width:12px;height:12px;border-radius:50%;background:#22c55e;border:2px solid #142C60;box-shadow:0 0 0 0 rgba(34,197,94,.6);animation:oPulse 2.4s infinite}
+.o-dot.off{background:#9ca3af;animation:none;box-shadow:none}
+@keyframes oPulse{70%{box-shadow:0 0 0 6px rgba(34,197,94,0)}100%{box-shadow:0 0 0 0 rgba(34,197,94,0)}}
+.o-head .t{flex:1;min-width:0;line-height:1.25}.o-head b{font:700 17px var(--head,inherit);letter-spacing:.2px}.o-head small{display:block;opacity:.82;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.o-ib{width:32px;height:32px;border-radius:50%;border:0;background:rgba(255,255,255,.16);color:#fff;cursor:pointer;display:grid;place-items:center;transition:background .15s,transform .15s}
+.o-ib:hover{background:rgba(255,255,255,.3)}.o-ib:active{transform:scale(.92)}
+.o-ib:focus-visible,.o-tb:focus-visible,.o-chips button:focus-visible,.o-act button:focus-visible,.o-send:focus-visible,.o-mic:focus-visible,.o-nav:focus-visible{outline:2px solid var(--ob);outline-offset:2px}
+.oi{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.o-body{display:flex;flex-direction:column;flex:1;min-height:0}
+
+/* toolbar */
+.o-tools{display:flex;align-items:center;gap:4px;padding:7px 10px;background:var(--ow);border-bottom:1px solid var(--oln);overflow-x:auto;scrollbar-width:none}
+.o-tools .sp{flex:1}
+.o-tb{flex:none;width:34px;height:34px;border-radius:10px;border:0;background:transparent;color:var(--on);cursor:pointer;display:grid;place-items:center;transition:background .15s,color .15s}
+.o-tb:hover,.o-tb.on{background:var(--ol);color:var(--ob)}
+.o-lm{position:absolute;right:10px;top:116px;z-index:5;background:var(--ow);border:1px solid var(--oln);border-radius:14px;box-shadow:0 12px 30px rgba(20,44,96,.2);padding:6px;min-width:160px;animation:oPop .18s ease}
+.o-lm button{display:flex;justify-content:space-between;align-items:center;gap:10px;width:100%;border:0;background:none;color:var(--ot);padding:9px 11px;border-radius:9px;font-size:14px;cursor:pointer;text-align:left}
+.o-lm button:hover{background:var(--ol)}.o-lm button[aria-checked=true]{font-weight:700;color:var(--ob)}
+
+/* messages */
+.o-msgs{flex:1;overflow:auto;padding:14px;display:flex;flex-direction:column;gap:12px;scroll-behavior:smooth}
+.o-m{max-width:88%;padding:10px 13px 7px;border-radius:18px;font-size:14px;line-height:1.5;word-wrap:break-word;animation:oIn .22s ease}
+.o-m.b{background:var(--ow);color:var(--ot);border:1px solid var(--oln);align-self:flex-start;border-bottom-left-radius:5px;box-shadow:0 2px 8px rgba(20,44,96,.06)}
+.o-m.u{background:linear-gradient(135deg,var(--ob),#2a5fb8);color:#fff;align-self:flex-end;border-bottom-right-radius:5px;box-shadow:0 3px 10px rgba(57,120,214,.3)}
+.o-m ul{margin:4px 0 6px;padding-left:18px}
+.o-foot{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:3px}
+.o-time{font-size:11px;color:var(--om);opacity:.85;margin-left:auto;white-space:nowrap}
+.o-m.u .o-time{display:block;color:#dbe8ff;text-align:right;margin-top:3px}
+.o-act{display:flex;gap:2px}
+.o-act button{border:0;background:none;color:var(--om);cursor:pointer;padding:5px;border-radius:8px;display:flex;transition:background .15s}
+.o-act button:hover,.o-act button.on{background:var(--ol);color:var(--ob)}
+.o-m.typ{display:flex;align-items:center;gap:10px;padding:9px 14px}
+.o-m.typ small{color:var(--om);font-size:12.5px}
+.dots{display:flex;gap:4px;padding:4px 0}.dots i{width:7px;height:7px;border-radius:50%;background:var(--ob);animation:oDot 1s infinite}
+.dots i:nth-child(2){animation-delay:.15s}.dots i:nth-child(3){animation-delay:.3s}
+@keyframes oDot{50%{transform:translateY(-5px);opacity:.4}}
+
+/* briefing card + navigation button */
+.o-card{background:var(--ol);border-radius:14px;padding:10px;margin:0 0 8px}
+.o-card h4{margin:0;font:700 13px var(--head,inherit);color:var(--on)}
+.o-card small{color:var(--om);font-size:11.5px}
+.o-tiles{display:grid;grid-template-columns:repeat(2,1fr);gap:6px;margin-top:8px}
+.o-tile{background:var(--ow);border-radius:10px;padding:8px 10px;border-left:3px solid var(--ob)}
+.o-tile small{display:block}.o-tile b{font:700 18px var(--head,inherit);color:var(--ot)}
+.o-tile.ok{border-color:#16a34a}.o-tile.warn{border-color:#d97706}.o-tile.bad{border-color:#dc2626}
+.o-nav{display:inline-flex;align-items:center;gap:8px;margin:2px 0 6px;border:0;border-radius:99px;padding:8px 14px;background:linear-gradient(135deg,var(--ob),#2a5fb8);color:#fff;font-size:13px;cursor:pointer;transition:transform .15s,opacity .15s}
+.o-nav:hover{transform:translateY(-1px)}.o-nav:disabled{opacity:.7;cursor:default;transform:none}
+
+/* status, chips, form */
+.o-status{margin:0 12px 6px;padding:7px 11px;border-radius:10px;background:var(--ol);color:var(--on);font-size:12.5px;line-height:1.4}
+.o-chips{display:flex;flex-wrap:wrap;gap:6px;padding:0 12px 10px;max-height:92px;overflow-y:auto}
+.o-chips button{border:1.5px solid var(--oln);background:var(--ow);color:var(--on);border-radius:99px;padding:6px 12px;font-size:12.5px;cursor:pointer;transition:border-color .15s,background .15s}
+.o-chips button:hover{border-color:var(--ob);background:var(--ol);color:var(--ob)}
+.o-form{display:flex;gap:8px;align-items:center;padding:10px 12px;background:var(--ow);border-top:1px solid var(--oln)}
+.o-form input{flex:1;min-width:0;border-radius:99px;padding:10px 16px;font-size:16px;border:1.5px solid var(--oln);background:var(--obg);color:var(--ot)}
+.o-form input:focus{outline:none;border-color:var(--ob);background:var(--ow)}
+.o-send,.o-mic{width:42px;height:42px;flex:none;border-radius:50%;border:0;cursor:pointer;display:grid;place-items:center;transition:transform .15s,background .15s}
+.o-send{background:linear-gradient(135deg,var(--ob),#1f4a9c);color:#fff}
+[data-theme=dark] .o-send{background:linear-gradient(135deg,#3f73e0,#2a56b8)}
+.o-send:hover{transform:scale(1.06)}.o-send:disabled{opacity:.5;transform:none}
+.o-mic{background:var(--ol);color:var(--on)}.o-mic.on{background:#ef4444;color:#fff;animation:oPulse 1.4s infinite}
+
+/* confirm overlay */
+.o-confirm{position:absolute;inset:0;z-index:8;background:rgba(20,44,96,.5);display:flex;align-items:center;justify-content:center;padding:20px;animation:oPop .18s ease}
+.o-confirm div{background:var(--ow);border-radius:18px;padding:18px;max-width:300px;box-shadow:0 18px 40px rgba(0,0,0,.3)}
+.o-confirm b{display:block;font-size:16px;margin-bottom:6px;color:var(--on)}.o-confirm p{margin:0 0 14px;font-size:13.5px;line-height:1.45;color:var(--om)}
+.o-confirm .r{display:flex;gap:8px;justify-content:flex-end}
+.o-confirm button{border-radius:99px;border:1.5px solid var(--oln);background:var(--ow);color:var(--on);padding:8px 16px;font-size:14px;cursor:pointer}
+.o-confirm button.go{background:#dc2626;border-color:#dc2626;color:#fff}
+
+@media(max-width:900px){#oscar{bottom:16px;right:12px}body.oscar-on #toasts{left:12px;right:12px}
+  .o-panel{height:min(560px,calc(100dvh - 96px))}.o-panel.max{height:calc(100dvh - 96px)}}
+@media(max-width:480px){.o-panel,.o-panel.max{width:calc(100vw - 24px)}.o-chips{max-height:76px}.o-tiles{grid-template-columns:1fr 1fr}}
+@media(prefers-reduced-motion:reduce){.o-bubble,.o-panel,.o-m,.o-lm,.o-confirm,.o-av canvas,.o-dot,.o-mic.on{animation:none!important}.o-bot,.o-panel{transition:none!important}.dots i{animation-duration:2s}}
+@media print{#oscar{display:none!important}}
+</style>
+
+<div id="oscar" hidden>
+  <div class="o-panel" id="oPanel" hidden role="dialog" aria-label="Chat with Oscar">
+    <div class="o-head">
+      <div class="o-avw">
+        <div class="o-av" id="oAvatar"><span id="oAvf" hidden>🤖</span></div>
+        <span class="o-dot" id="oOnline" role="img"></span>
+      </div>
+      <div class="t"><b>Oscar</b><small id="oSub">School Attendance Assistant</small></div>
+      <button class="o-ib" id="oMax" aria-pressed="false"></button>
+      <button class="o-ib" id="oMin" data-t="min" title="Minimise" aria-label="Minimise chat"><svg class="oi" viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button>
+      <button class="o-ib" id="oClose" data-t="close" title="Close" aria-label="Close chat"><svg class="oi" viewBox="0 0 24 24"><path d="M18 6L6 18M6 6l12 12"/></svg></button>
+    </div>
+    <div class="o-body">
+      <div class="o-tools" id="oTools" role="toolbar">
+        <button type="button" class="o-tb" id="oTSug" data-t="sug" data-ic="sparkles"></button>
+        <button type="button" class="o-tb" id="oTAna" data-t="ana" data-ic="chart"></button>
+        <button type="button" class="o-tb" id="oTRank" data-t="rank" data-ic="trophy" data-adm hidden></button>
+        <button type="button" class="o-tb" id="oTStaff" data-t="staff" data-ic="users" data-adm hidden></button>
+        <button type="button" class="o-tb" id="oTDate" data-t="date" data-ic="calendar"></button>
+        <span class="sp"></span>
+        <button type="button" class="o-tb" id="oLang" data-t="lang" data-ic="lang" aria-haspopup="menu"></button>
+        <button type="button" class="o-tb" id="oClear" data-t="clear" data-ic="trash"></button>
+      </div>
+      <div class="o-lm" id="oLangMenu" role="menu" hidden>
+        <button type="button" role="menuitemradio" data-l="en">English<span></span></button>
+        <button type="button" role="menuitemradio" data-l="rw">Kinyarwanda<span></span></button>
+        <button type="button" role="menuitemradio" data-l="fr">Français<span></span></button>
+      </div>
+      <div class="o-msgs" id="oMsgs" aria-live="polite"></div>
+      <div class="o-status" id="oStatus" role="status" hidden></div>
+      <div class="o-chips" id="oChips"></div>
+      <div class="o-form">
+        <input id="oInput" type="text" maxlength="400" placeholder="Ask Oscar..." autocomplete="off" aria-label="Message Oscar">
+        <button class="o-mic" id="oMic" type="button" data-ic="mic" hidden></button>
+        <button class="o-send" id="oSend" data-t="send" title="Send" aria-label="Send"><svg class="oi" viewBox="0 0 24 24"><path d="M22 2L11 13M22 2l-7 20-4-9-9-4z"/></svg></button>
+      </div>
+    </div>
+    <div class="o-confirm" id="oConfirm" hidden>
+      <div role="alertdialog" aria-labelledby="oCTitle">
+        <b id="oCTitle"></b><p id="oCText"></p>
+        <span class="r"><button type="button" id="oCNo"></button><button type="button" class="go" id="oCYes"></button></span>
+      </div>
+    </div>
+  </div>
+  <div class="o-bubble" id="oBubble" hidden></div>
+  <button class="o-bot" id="oBot" data-t="open" aria-label="Open chat with Oscar" title="Oscar"><canvas id="oCanvas"></canvas></button>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+(function () {
+  const $ = id => document.getElementById(id);
+  const FINS = false; // set true to add the two small side nubs seen in some renders
+  const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const BRIEF_Q = 'Give me today’s school attendance briefing';
+  let cfg = null, hist = [], busy = false, running = false, welcomed = false, speaking = null, lastIntent = null;
+  let renderer, scene, cam, robot, clock, mood = 'idle', moodUntil = 0, thinkT0 = 0, popT = 0, px = 0, py = 0, nb = 2, bl = 0, bubbleTimer;
+  let fuTok = 0, typer = null, typeMs = 0, raf = 0, fr = 0, headMode = false, swapT, closeT, statusT, lang = 'en', rec = null, listening = false;
+
+  /* ================= 3D ROBOT ================= */
+  function rr(w, h, r) {
+    const s = new THREE.Shape(), x = -w / 2, y = -h / 2;
+    s.moveTo(x + r, y); s.lineTo(x + w - r, y); s.quadraticCurveTo(x + w, y, x + w, y + r);
+    s.lineTo(x + w, y + h - r); s.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+    s.lineTo(x + r, y + h); s.quadraticCurveTo(x, y + h, x, y + h - r);
+    s.lineTo(x, y + r); s.quadraticCurveTo(x, y, x + r, y); return s;
+  }
+  function slab(w, h, r, d, mat) {
+    return new THREE.Mesh(new THREE.ExtrudeGeometry(rr(w, h, r), { depth: d, bevelEnabled: false, curveSegments: 12 }), mat);
+  }
+  function build() {
+    const g = new THREE.Group(), head = new THREE.Group(), bodyG = new THREE.Group(); g.add(bodyG);
+    const P = (c, r, cc) => new THREE.MeshPhysicalMaterial({ color: c, roughness: r, clearcoat: cc, clearcoatRoughness: .15 });
+    const white = P(0xf1f2fc, .38, 1), blue = P(0x7088d8, .42, .8), black = P(0x050507, .12, 1);
+    const glow = new THREE.MeshBasicMaterial({ color: 0xffffff });
+
+    // egg-shaped body
+    const pts = [];
+    for (let i = 0; i <= 48; i++) { const t = i / 48 * Math.PI; pts.push(new THREE.Vector2(Math.sin(t) * (1 + .16 * Math.cos(t)) * .78, -Math.cos(t) * .95)); }
+    const body = new THREE.Mesh(new THREE.LatheGeometry(pts, 64), white); body.position.y = -.7; bodyG.add(body);
+    const patch = slab(.6, .55, .16, .1, blue); patch.position.set(0, -.55, .62); bodyG.add(patch);
+    if (FINS) [-1, 1].forEach(s => { const f = new THREE.Mesh(new THREE.SphereGeometry(.2, 24, 16), white); f.scale.set(.6, 1.5, .9); f.position.set(s * .72, -.5, 0); f.rotation.z = s * .35; bodyG.add(f); });
+
+    // short oval arms with egg-shaped hands and blue wrist rings (pivot at the shoulder)
+    const egg = (r, h) => { const q = []; for (let i = 0; i <= 24; i++) { const a = i / 24 * Math.PI; q.push(new THREE.Vector2(Math.sin(a) * (1 + .14 * Math.cos(a)) * r, -Math.cos(a) * h)); } return new THREE.LatheGeometry(q, 32); };
+    const arms = [];
+    [-1, 1].forEach(s => {
+      const p = new THREE.Group(); p.position.set(s * .7, -.4, 0); p.rotation.z = s * .42;
+      const upper = new THREE.Mesh(new THREE.SphereGeometry(1, 32, 20), white); upper.scale.set(.17, .31, .17); upper.position.y = -.2; p.add(upper);
+      const wrist = new THREE.Mesh(new THREE.TorusGeometry(.105, .027, 12, 32), blue); wrist.rotation.x = Math.PI / 2; wrist.position.y = -.45; p.add(wrist);
+      const h = new THREE.Group(); h.position.y = -.5;
+      const hand = new THREE.Mesh(egg(.17, .21), white); hand.scale.z = .92; hand.position.y = -.12; h.add(hand); p.add(h);
+      bodyG.add(p); arms.push({ p, h, s });
+    });
+
+    // neck ring
+    const neck = new THREE.Mesh(new THREE.TorusGeometry(.36, .085, 16, 48), blue); neck.rotation.x = Math.PI / 2; neck.position.y = .2; bodyG.add(neck);
+
+    // rounded head
+    const hg = new THREE.SphereGeometry(1, 56, 40), p = hg.attributes.position, v = new THREE.Vector3();
+    for (let i = 0; i < p.count; i++) {
+      v.fromBufferAttribute(p, i);
+      const m = Math.max(Math.abs(v.x), Math.abs(v.y), Math.abs(v.z));
+      v.lerp(v.clone().divideScalar(m), .42); p.setXYZ(i, v.x * .88, v.y * .72, v.z * .66);
+    }
+    hg.computeVertexNormals(); head.add(new THREE.Mesh(hg, white));
+
+    // headphone-style ear cups with blue rings
+    [-1, 1].forEach(s => {
+      const cup = new THREE.Mesh(new THREE.CylinderGeometry(.36, .36, .24, 40), white);
+      cup.rotation.z = Math.PI / 2; cup.scale.set(1, 1, 1.12); cup.position.set(s * .93, 0, -.02); head.add(cup);
+      [.22, .12].forEach(r => { const ring = new THREE.Mesh(new THREE.TorusGeometry(r, .028, 12, 40), blue); ring.rotation.y = Math.PI / 2; ring.position.set(s * 1.06, 0, -.02); head.add(ring); });
+    });
+
+    // antenna
+    const ant = new THREE.Group(); ant.position.set(.2, .68, 0);
+    const stem = new THREE.Mesh(new THREE.CylinderGeometry(.025, .025, .4, 12), white); stem.position.y = .2; ant.add(stem);
+    const ball = new THREE.Mesh(new THREE.SphereGeometry(.1, 24, 16), blue); ball.position.y = .45; ant.add(ball); head.add(ant);
+
+    // screen: blue bezel + black glass
+    const bez = slab(1.42, 1.12, .3, .3, blue); bez.position.z = .4; head.add(bez);
+    const scr = slab(1.28, .98, .26, .3, black); scr.position.z = .415; head.add(scr);
+
+    // face
+    const face = new THREE.Group(); face.position.z = .735; head.add(face);
+    const eyes = new THREE.Group(), heyes = new THREE.Group();
+    [-1, 1].forEach(s => {
+      const e = new THREE.Mesh(new THREE.CircleGeometry(.09, 28), glow); e.scale.y = 1.2; e.position.x = s * .27; eyes.add(e);
+      const h = new THREE.Mesh(new THREE.TorusGeometry(.085, .024, 8, 20, Math.PI), glow); h.position.x = s * .27; heyes.add(h);
+    });
+    eyes.position.y = heyes.position.y = .12; face.add(eyes, heyes);
+    const dash = slab(.13, .035, .017, .01, glow); dash.position.y = -.14;
+    const smile = new THREE.Mesh(new THREE.TorusGeometry(.13, .024, 8, 24, Math.PI), glow); smile.rotation.z = Math.PI; smile.position.y = -.08;
+    const open = new THREE.Mesh(new THREE.CircleGeometry(.075, 24), glow); open.position.y = -.14;
+    const frown = new THREE.Mesh(new THREE.TorusGeometry(.11, .022, 8, 24, Math.PI), glow); frown.position.y = -.2; frown.visible = false; // concerned mouth
+    face.add(dash, smile, open, frown);
+
+    // processing halo (hidden until the request takes a while)
+    const halo = new THREE.Mesh(new THREE.TorusGeometry(1.2, .018, 8, 80), new THREE.MeshBasicMaterial({ color: 0x8fb0ff, transparent: true, opacity: .85 }));
+    halo.rotation.x = Math.PI / 2.2; halo.visible = false; head.add(halo);
+
+    head.position.y = .95; g.add(head); g.position.y = 0;
+    return { g, head, ant, ball, eyes, heyes, dash, smile, open, frown, halo, body: bodyG, arms };
+  }
+  function initThree() {
+    if (!window.THREE) { $('oBot').textContent = '🤖'; $('oAvf').hidden = false; return false; }
+    renderer = new THREE.WebGLRenderer({ canvas: $('oCanvas'), alpha: true, antialias: true });
+    renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
+    scene = new THREE.Scene(); cam = new THREE.PerspectiveCamera(30, 1, .1, 50); cam.position.set(0, .3, 8); cam.lookAt(0, .28, 0);
+    scene.add(new THREE.HemisphereLight(0xffffff, 0xaab8ee, .95));
+    const k = new THREE.DirectionalLight(0xffffff, .8); k.position.set(2.5, 3.5, 5); scene.add(k);
+    const r = new THREE.PointLight(0x8fa6ff, .6, 20); r.position.set(-4, 1, -3); scene.add(r);
+    robot = build(); scene.add(robot.g); clock = new THREE.Clock(); return true;
+  }
+  // the single canvas lives either in the floating button (full robot) or the chat header (head only)
+  function fit() {
+    if (!renderer) return; const c = $('oCanvas'), host = c && c.parentNode;
+    const s = (host && host.clientWidth) || (headMode ? 46 : 112); renderer.setSize(s, s, false);
+  }
+  function toHead(h) {
+    headMode = h; const c = $('oCanvas'); if (!renderer || !c || !robot) return;
+    const host = h ? $('oAvatar') : $('oBot'); if (c.parentNode !== host) host.insertBefore(c, host.firstChild);
+    robot.body.visible = !h;
+    if (h) { cam.position.set(0, 1.15, 5.2); cam.lookAt(0, 1.15, 0); } else { cam.position.set(0, .3, 8); cam.lookAt(0, .28, 0); }
+    fit();
+  }
+  function setView(h) {
+    clearTimeout(swapT); const bot = $('oBot');
+    if (h) { bot.classList.add('away'); swapT = setTimeout(() => toHead(true), calm ? 0 : 240); }
+    else { toHead(false); bot.classList.remove('away'); }
+  }
+  /* Animation states: idle, wave (welcome), think, process (think for > 2.5 s), talk / present (speaking),
+     happy, success (celebrate), error (concerned), notify (draws attention). Every state returns to idle. */
+  function setMood(m, ms) { mood = m; moodUntil = performance.now() + (ms || 2000); }
+
+  function tick() {
+    if (!running) return; raf = requestAnimationFrame(tick); if (document.hidden || !robot) return;
+    if (headMode && (fr++ & 1)) return; // half rate for the tiny header avatar
+    const now = performance.now(), t = clock.getElapsedTime(), A = calm ? .3 : 1, g = robot.g, hd = robot.head, hb = headMode ? .3 : 1;
+    if (mood !== 'idle' && now > moodUntil) mood = 'idle';
+    if (mood === 'think') { if (!thinkT0) thinkT0 = now; } else thinkT0 = 0;
+    popT = Math.min(popT + .03, 1);
+    const e = 1 - Math.pow(1 - popT, 3); g.scale.setScalar(Math.max(e * (1 + .12 * Math.sin(popT * Math.PI)), .001));
+    const proc = mood === 'think' && now - thinkT0 > 2500;
+    const wave = mood === 'wave' || mood === 'notify', celebrate = mood === 'success', err = mood === 'error';
+    const happy = mood === 'happy' || mood === 'wave' || mood === 'present' || celebrate;
+    const talk = mood === 'talk', think = mood === 'think', tArms = talk || mood === 'present';
+    g.position.y = (Math.sin(t * 1.6) * .1 * A + ((happy || celebrate) ? Math.abs(Math.sin(t * (celebrate ? 8 : 6))) * (celebrate ? .14 : .08) * A : 0)) * hb;
+    g.rotation.z = (wave ? Math.sin(t * 5) * .05 : err ? -.03 : Math.sin(t * .9) * .03) * A;
+    g.rotation.y = .12 + Math.sin(t * .6) * .06 * A;
+    let ty = px * .5, tx = py * .25;
+    if (think) tx += .14 + Math.sin(t * 8) * .12 * A;      // nodding while it fetches data
+    if (happy) tx += Math.sin(t * 5) * .05 * A;
+    if (err) tx += .16;                                    // head lowered: concerned
+    hd.rotation.y += (ty - hd.rotation.y) * .08; hd.rotation.x += (tx - hd.rotation.x) * .12;
+    robot.ant.rotation.z = Math.sin(t * 3) * .1 * A + (think ? Math.sin(t * 9) * .08 : 0) + (mood === 'notify' ? Math.sin(t * 12) * .12 : 0);
+    // arms: sway when idle, raised wave, tapping while thinking, soft gestures while talking, both raised on success, lowered on error
+    robot.arms.forEach((a, i) => {
+      const s = a.s, ph = i * 1.9, ps = a.p.rotation;
+      let rz = s * .42 + s * Math.sin(t * 1.5 + ph) * .05 * A, rx = Math.sin(t * 1.2 + ph) * .04 * A;
+      if (wave && s === 1) { rz = 2.35 + Math.sin(t * 9) * .2 * Math.max(A, .5); rx = 0; }
+      else if (celebrate) { rz = s * (2.1 + Math.sin(t * 10 + ph) * .15 * Math.max(A, .5)); rx = 0; }
+      else if (err) { rz = s * .16; rx = .1; }
+      else if (tArms) { rz = s * (.5 + Math.sin(t * 5 + ph) * .1 * A); rx = -.25 + Math.sin(t * 4.2 + ph) * .18 * A; }
+      else if (think) { rz = s * .22; rx = -.5 + Math.sin(t * (proc ? 12 : 7) + ph) * (proc ? .12 : .08) * A; }
+      ps.z += (rz - ps.z) * .12; ps.x += (rx - ps.x) * .12;
+      a.h.rotation.z = (wave && s === 1) ? Math.sin(t * 9) * .3 * Math.max(A, .5) : 0;
+    });
+    if (t > nb) { bl = t + .13; nb = t + 2.5 + Math.random() * 3; }
+    robot.eyes.visible = !happy; robot.heyes.visible = happy;
+    robot.eyes.scale.y = t < bl ? .08 : (err ? .85 : think ? .82 : 1);
+    robot.eyes.position.y = .12 + (think ? .04 : 0) - (err ? .03 : 0);
+    robot.eyes.position.x = think ? Math.sin(t * 2.2) * .06 * A : 0;   // eyes glance side to side while thinking
+    robot.dash.visible = !happy && !talk && !err; robot.smile.visible = happy; robot.open.visible = talk; robot.frown.visible = err;
+    if (talk) robot.open.scale.y = .3 + Math.abs(Math.sin(t * 13)) * .9;
+    robot.halo.visible = proc; if (proc) robot.halo.rotation.z += .05 * Math.max(A, .5);   // processing ring
+    renderer.render(scene, cam);
+  }
+  document.addEventListener('pointermove', ev => {
+    if (!running) return; const c = $('oCanvas'); if (!c) return; const b = c.getBoundingClientRect();
+    px = Math.max(-1, Math.min(1, (ev.clientX - b.left - b.width / 2) / innerWidth * 2.4));
+    py = Math.max(-1, Math.min(1, (ev.clientY - b.top - b.height / 2) / innerHeight * 2.4));
+  });
+  window.addEventListener('resize', fit);
+
+  /* ================= ICONS + LANGUAGE (interface only) ================= */
+  const sv = p => '<svg class="oi" viewBox="0 0 24 24">' + p + '</svg>';
+  const IC = {
+    sparkles: sv('<path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M19 3v4M21 5h-4M5 17v4M7 19H3"/>'),
+    chart: sv('<path d="M3 3v18h18"/><path d="M8 17v-5M13 17V8M18 17v-9"/>'),
+    trophy: sv('<path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6M18 9h1.5a2.5 2.5 0 0 0 0-5H18"/><path d="M4 22h16M10 14.7V17c0 .6-.5 1-1.1 1.2C7.8 18.7 7 20.2 7 22M14 14.7V17c0 .6.5 1 1.1 1.2 1.1.5 1.9 2 1.9 3.8"/><path d="M18 2H6v7a6 6 0 0 0 12 0V2z"/>'),
+    users: sv('<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8"/>'),
+    calendar: sv('<rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/>'),
+    mic: sv('<rect x="9" y="2" width="6" height="12" rx="3"/><path d="M19 10v1a7 7 0 0 1-14 0v-1M12 18v4"/>'),
+    trash: sv('<path d="M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6M10 11v6M14 11v6"/>'),
+    lang: sv('<path d="M5 8l6 6M4 14l6-6 2-3M2 5h12M7 2h1M22 22l-5-10-5 10M14 18h6"/>'),
+    max: sv('<path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/>'),
+    rest: sv('<path d="M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7"/>'),
+    speak: sv('<path d="M11 5L6 9H2v6h4l5 4V5z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14"/>'),
+    stop: sv('<rect x="6" y="6" width="12" height="12" rx="2"/>'),
+    copy: sv('<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>'),
+    ok: sv('<path d="M20 6L9 17l-5-5"/>'),
+    go: sv('<path d="M5 12h14M13 6l6 6-6 6"/>')
+  };
+  const ICO = { speak: IC.speak, stop: IC.stop, copy: IC.copy, ok: IC.ok };
+  const LANGS = { en: { sr: 'en-US', loc: 'en-GB' }, rw: { sr: 'rw-RW', loc: 'rw' }, fr: { sr: 'fr-FR', loc: 'fr-FR' } };
+  const TXT = {
+    en: { sub: 'School Attendance Assistant', ph: 'Ask Oscar...', send: 'Send', min: 'Minimise', max: 'Expand', rest: 'Restore size', close: 'Close', online: 'Online', offline: 'Offline', open: 'Open chat with Oscar', sug: 'Smart suggestions', ana: 'Attendance analytics', rank: 'Class rankings', staff: 'Staff monitoring', date: 'Date and history', lang: 'Language', clear: 'Clear conversation', mic: 'Voice input', micStop: 'Stop listening', read: 'Read aloud', stopRead: 'Stop reading', copy: 'Copy answer', checking: 'Checking attendance records...', back: 'Back', cTitle: 'Clear this conversation?', cText: 'This only removes the chat messages on your screen. Attendance records and other data are not affected.', cNo: 'Cancel', cYes: 'Clear', cleared: 'Conversation cleared. How can I help?', listening: 'Listening… speak your question', micDenied: 'The microphone is blocked or unavailable. Allow it in your browser, or type your question.', noSpeech: 'I did not hear anything. Please try again.', micErr: 'Voice input failed. You can type your question instead.', micLang: 'Voice input is not available in this language on this browser.', langNote: 'Interface language changed. Oscar’s replies may stay in English until the server supports this language.', newReply: 'Oscar has a new reply', more: 'More ideas', empty: 'Type a question first.', offlineMsg: 'You appear to be offline. Please check your connection and try again.', errPerm: 'You do not have access to that information.', errNet: 'I could not reach the server. Please check your connection and try again.', errGeneric: 'Something went wrong while answering. Please try again, or rephrase your question.', navDone: 'Opened', navFail: 'I could not open that page from here. Please use the menu.' },
+    rw: { sub: 'Umufasha w’ibyitabiro by’ishuri', ph: 'Baza Oscar...', send: 'Ohereza', min: 'Gabanya', max: 'Kwagura', rest: 'Subiza ku bunini busanzwe', close: 'Funga', online: 'Ari ku murongo', offline: 'Nta murongo', open: 'Fungura ibiganiro na Oscar', sug: 'Ibyifuzo by’ibibazo', ana: 'Isesengura ry’ibyitabiro', rank: 'Uko amashuri ahagaze', staff: 'Gukurikirana abarimu', date: 'Amatariki n’amateka', lang: 'Ururimi', clear: 'Siba ibiganiro', mic: 'Vuga ikibazo', micStop: 'Hagarika kumva', read: 'Soma n’ijwi', stopRead: 'Hagarika gusoma', copy: 'Koporora igisubizo', checking: 'Ndimo kureba amakuru y’ibyitabiro...', back: 'Subira inyuma', cTitle: 'Wasiba ibi biganiro?', cText: 'Ibi bisiba gusa ubutumwa bw’ibiganiro bugaragara. Amakuru y’ibyitabiro n’andi ntazahinduka.', cNo: 'Reka', cYes: 'Siba', cleared: 'Ibiganiro byasibwe. Nagufasha iki?', listening: 'Ndakumva… vuga ikibazo cyawe', micDenied: 'Mikoro ntiboneka cyangwa irahagaritswe. Yemerere mikoro muri porogaramu cyangwa wandike ikibazo.', noSpeech: 'Nta jwi numvise. Ongera ugerageze.', micErr: 'Kuvuga ikibazo ntibyakunze. Ushobora kucyandika.', micLang: 'Kumva ijwi muri uru rurimi ntibishoboka kuri iyi porogaramu.', langNote: 'Ururimi rw’ikoranabuhanga rwahindutse. Ibisubizo bya Oscar bishobora gukomeza kuba mu Cyongereza kugeza seriveri ibishyigikiye.', newReply: 'Oscar afite igisubizo gishya', more: 'Ibindi byifuzo', empty: 'Banza wandike ikibazo.', offlineMsg: 'Usa n’aho nta interineti ufite. Ongera ugerageze.', errPerm: 'Nta burenganzira ufite ku makuru asabwa.', errNet: 'Ntibyashobotse kugera kuri seriveri. Ongera ugerageze.', errGeneric: 'Habaye ikibazo. Ongera ugerageze cyangwa uhindure ikibazo.', navDone: 'Byafunguwe', navFail: 'Ntibyashobotse gufungura iyo paji. Koresha menu.' },
+    fr: { sub: 'Assistant de présence scolaire', ph: 'Posez une question à Oscar...', send: 'Envoyer', min: 'Réduire', max: 'Agrandir', rest: 'Taille normale', close: 'Fermer', online: 'En ligne', offline: 'Hors ligne', open: 'Ouvrir le chat avec Oscar', sug: 'Suggestions intelligentes', ana: 'Analyse des présences', rank: 'Classement des classes', staff: 'Suivi du personnel', date: 'Dates et historique', lang: 'Langue', clear: 'Effacer la conversation', mic: 'Saisie vocale', micStop: 'Arrêter l’écoute', read: 'Lire à voix haute', stopRead: 'Arrêter la lecture', copy: 'Copier la réponse', checking: 'Vérification des registres de présence...', back: 'Retour', cTitle: 'Effacer cette conversation ?', cText: 'Seuls les messages affichés dans le chat sont supprimés. Les présences et les autres données ne sont pas touchées.', cNo: 'Annuler', cYes: 'Effacer', cleared: 'Conversation effacée. Comment puis-je aider ?', listening: 'Je vous écoute… posez votre question', micDenied: 'Le micro est bloqué ou indisponible. Autorisez-le dans le navigateur ou tapez votre question.', noSpeech: 'Je n’ai rien entendu. Réessayez.', micErr: 'La saisie vocale a échoué. Vous pouvez taper votre question.', micLang: 'La reconnaissance vocale n’est pas disponible dans cette langue sur ce navigateur.', langNote: 'Langue de l’interface modifiée. Les réponses d’Oscar peuvent rester en anglais tant que le serveur ne gère pas cette langue.', newReply: 'Nouvelle réponse d’Oscar', more: 'Plus d’idées', empty: 'Saisissez d’abord une question.', offlineMsg: 'Vous semblez hors ligne. Vérifiez votre connexion et réessayez.', errPerm: 'Vous n’avez pas accès à cette information.', errNet: 'Impossible de joindre le serveur. Vérifiez votre connexion et réessayez.', errGeneric: 'Une erreur est survenue. Réessayez ou reformulez votre question.', navDone: 'Ouvert', navFail: 'Impossible d’ouvrir cette page d’ici. Utilisez le menu.' }
+  };
+  const tr = k => (TXT[lang] && TXT[lang][k]) || TXT.en[k] || k;
+  function status(msg, ms) {
+    const s = $('oStatus'); clearTimeout(statusT);
+    if (!msg) { s.hidden = true; return; }
+    s.textContent = msg; s.hidden = false; if (ms !== 0) statusT = setTimeout(() => s.hidden = true, ms || 6000);
+  }
+  function updateMax() {
+    const on = $('oPanel').classList.contains('max'), b = $('oMax');
+    b.innerHTML = on ? IC.rest : IC.max; b.title = tr(on ? 'rest' : 'max'); b.setAttribute('aria-label', b.title); b.setAttribute('aria-pressed', on);
+  }
+  function micUI(on) { const b = $('oMic'); b.classList.toggle('on', on); b.title = tr(on ? 'micStop' : 'mic'); b.setAttribute('aria-label', b.title); b.setAttribute('aria-pressed', on); }
+  // the status dot reflects the real connection, not a fixed "online"
+  function net() { const on = navigator.onLine, d = $('oOnline'), s = tr(on ? 'online' : 'offline'); d.classList.toggle('off', !on); d.title = s; d.setAttribute('aria-label', s); }
+  function applyLang() {
+    $('oPanel').lang = lang; $('oInput').placeholder = tr('ph');
+    $('oSub').textContent = tr('sub') + (isAdmin() ? ' · Admin' : '');
+    document.querySelectorAll('#oscar [data-t]').forEach(el => { const s = tr(el.dataset.t); el.title = s; el.setAttribute('aria-label', s); });
+    document.querySelectorAll('#oLangMenu button').forEach(b => { const on = b.dataset.l === lang; b.setAttribute('aria-checked', on); b.lastChild.textContent = on ? '✓' : ''; });
+    $('oCTitle').textContent = tr('cTitle'); $('oCText').textContent = tr('cText'); $('oCNo').textContent = tr('cNo'); $('oCYes').textContent = tr('cYes');
+    updateMax(); micUI(listening); net();
+  }
+
+  /* ================= CHAT UI ================= */
+  const isAdmin = () => cfg && cfg.role === 'ADMIN';
+  const stamp = () => { try { return new Date().toLocaleTimeString(LANGS[lang].loc, { hour: '2-digit', minute: '2-digit' }); } catch (e) { return new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); } };
+  // Suggestions are plain questions sent through the normal ask() path. Teachers never receive admin-only lists.
+  const CHIPS = {
+    STAFF: ['How do I submit attendance?', 'What attendance have I submitted today?', 'Show me today’s attendance summary', 'How do I correct an attendance mistake?', 'What does attendance percentage mean?', 'Why can’t I submit?'],
+    ADMIN: [BRIEF_Q, 'Summarise today for the whole school', 'Summarise one class', 'Who hasn’t submitted today?', 'Which class has the lowest attendance today?', 'Compare today with yesterday', 'Show attendance for the last 7 days', 'Which classes need attention?']
+  };
+  const CATS = {
+    STAFF: { ana: ['Show me today’s attendance summary', 'What does attendance percentage mean?'], date: ['What attendance have I submitted today?', 'How do I correct an attendance mistake?'] },
+    ADMIN: {
+      ana: ['Compare boys’ and girls’ attendance', 'Show attendance trends', 'Show attendance for the last 7 days', 'Summarise today for the whole school', 'Which classes need attention?'],
+      rank: ['Rank classes by attendance', 'Which classes need attention?', 'Which class has the lowest attendance today?', 'Which class has the highest attendance today?'],
+      staff: ['Which teachers have submitted attendance?', 'Who hasn’t submitted today?', 'Which classes have not submitted attendance?'],
+      date: [BRIEF_Q, 'Compare today with yesterday', 'What was yesterday’s attendance for the whole school?', 'Show attendance trends']
+    }
+  };
+  function fmt(t) {
+    const e = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'), b = s => s.replace(/\*\*(.+?)\*\*/g, '<b>$1</b>');
+    let out = '', inl = false;
+    e(t).split('\n').forEach(l => {
+      const m = /^\s*[-•*]\s+(.*)/.exec(l);
+      if (m) { if (!inl) { out += '<ul>'; inl = true; } out += '<li>' + b(m[1]) + '</li>'; }
+      else { if (inl) { out += '</ul>'; inl = false; } if (l.trim()) out += '<p style="margin:0 0 6px">' + b(l) + '</p>'; }
+    });
+    return out + (inl ? '</ul>' : '');
+  }
+  function scroll() { const m = $('oMsgs'); m.scrollTop = m.scrollHeight; }
+  function addUser(t) {
+    const d = document.createElement('div'); d.className = 'o-m u'; d.textContent = t;
+    const ts = document.createElement('span'); ts.className = 'o-time'; ts.textContent = stamp(); d.appendChild(ts);
+    $('oMsgs').appendChild(d); scroll();
+  }
+  // structured extras from the server: a summary card (briefing) and a navigation button
+  function cardEl(c) {
+    const d = document.createElement('div'); d.className = 'o-card';
+    const h = document.createElement('h4'); h.textContent = String(c.title || ''); d.appendChild(h);
+    if (c.sub) { const s = document.createElement('small'); s.textContent = String(c.sub); d.appendChild(s); }
+    const g = document.createElement('div'); g.className = 'o-tiles';
+    (Array.isArray(c.tiles) ? c.tiles : []).slice(0, 6).forEach(t => {
+      const x = document.createElement('div'), tone = /^(ok|warn|bad)$/.test(t.tone) ? t.tone : '';
+      x.className = 'o-tile' + (tone ? ' ' + tone : '');
+      const l = document.createElement('small'); l.textContent = String(t.l || ''); const v = document.createElement('b'); v.textContent = String(t.v == null ? '' : t.v);
+      x.appendChild(l); x.appendChild(v); g.appendChild(x);
+    });
+    d.appendChild(g); return d;
+  }
+  const NAVCHK = { dashboard: 'dashboardSection', monitoring: 'monitoringSection', reports: 'reportsSection', history: 'historySection', records: 'administrationSection', staff: 'administrationSection', classes: 'administrationSection', administration: 'administrationSection', submit: 'staffPage' };
+  const NAVOLD = { dashboard: 'dashboard', monitoring: 'monitoring', reports: 'reports', history: 'history', administration: 'administration', records: 'administration', staff: 'administration', classes: 'administration' };
+  function goNav(target, btn) {
+    try {
+      if (typeof window.navigateTo === 'function') window.navigateTo(target);
+      else if (typeof window.showAdminSection === 'function' && NAVOLD[target]) window.showAdminSection(NAVOLD[target]);
+    } catch (e) {}
+    const el = NAVCHK[target] && document.getElementById(NAVCHK[target]);
+    const ok = !!(el && !el.classList.contains('hidden') && el.offsetParent !== null);
+    if (ok) { btn.disabled = true; btn.innerHTML = IC.ok + '<span></span>'; btn.lastChild.textContent = tr('navDone'); setMood('happy', 1500); if (matchMedia('(max-width:900px)').matches) closeChat(); }
+    else { addBot(tr('navFail')); setMood('error', 2000); }
+  }
+  function navEl(n) {
+    const target = String(n.target || '');
+    if (!NAVCHK[target]) return null;
+    const b = document.createElement('button'); b.type = 'button'; b.className = 'o-nav'; b.innerHTML = IC.go + '<span></span>'; b.lastChild.textContent = String(n.label || 'Open');
+    b.onclick = () => goNav(target, b); return b;
+  }
+  function addBot(t, anim, extra) {
+    finishTyping(); typeMs = 0; extra = extra || {};
+    const d = document.createElement('div'); d.className = 'o-m b'; d.innerHTML = fmt(t);
+    const f = document.createElement('div'); f.className = 'o-foot';
+    const a = document.createElement('div'); a.className = 'o-act';
+    if (window.speechSynthesis) { const s = document.createElement('button'); s.type = 'button'; s.title = tr('read'); s.setAttribute('aria-label', tr('read')); s.setAttribute('aria-pressed', 'false'); s.innerHTML = ICO.speak; s.onclick = () => speak(t, s); a.appendChild(s); }
+    const c = document.createElement('button'); c.type = 'button'; c.title = tr('copy'); c.setAttribute('aria-label', tr('copy')); c.innerHTML = ICO.copy; c.onclick = () => copy(t, c); a.appendChild(c);
+    const ts = document.createElement('span'); ts.className = 'o-time'; ts.textContent = stamp();
+    f.append(a, ts); $('oMsgs').appendChild(d); if (anim && !calm) typeIn(d, f); else d.appendChild(f);
+    if (extra.card && typeof extra.card === 'object') d.insertBefore(cardEl(extra.card), d.firstChild);
+    if (extra.nav && typeof extra.nav === 'object') { const n = navEl(extra.nav); if (n) d.insertBefore(n, f); }
+    scroll(); return d;
+  }
+  // Typing animation for Oscar's answers: reveals the already-formatted text node by node, so bold and bullets stay intact.
+  function finishTyping() { if (typer) typer(); }
+  function typeIn(d, foot) {
+    const w = document.createTreeWalker(d, NodeFilter.SHOW_TEXT), nodes = [];
+    while (w.nextNode()) nodes.push({ n: w.currentNode, s: w.currentNode.nodeValue });
+    const total = nodes.reduce((a, x) => a + x.s.length, 0);
+    if (!total) { d.appendChild(foot); return; }
+    nodes.forEach(x => x.n.nodeValue = '');
+    foot.style.opacity = '0'; d.appendChild(foot);
+    const ms = Math.min(Math.max(total * 14, 700), 3500), step = Math.max(1, Math.ceil(total / (ms / 25)));
+    let shown = 0, iv = 0; typeMs = ms;
+    const paint = () => { let left = shown; nodes.forEach(x => { const k = Math.max(0, Math.min(x.s.length, left)); x.n.nodeValue = x.s.slice(0, k); left -= k; }); };
+    const end = () => { clearInterval(iv); shown = total; paint(); foot.style.opacity = ''; d.onclick = null; if (typer === end) typer = null; scroll(); };
+    typer = end; d.onclick = end;
+    iv = setInterval(() => { shown = Math.min(total, shown + step); paint(); scroll(); if (shown >= total) end(); }, 25);
+  }
+  function copy(t, btn) {
+    const done = () => { btn.innerHTML = ICO.ok; setTimeout(() => btn.innerHTML = ICO.copy, 1500); };
+    if (navigator.clipboard) navigator.clipboard.writeText(t).then(done, fallback); else fallback();
+    function fallback() { const x = document.createElement('textarea'); x.value = t; document.body.appendChild(x); x.select(); try { document.execCommand('copy'); done(); } catch (e) {} x.remove(); }
+  }
+  function speak(t, btn) {
+    const ss = window.speechSynthesis; if (!ss) return;
+    if (speaking === btn) { ss.cancel(); return; }
+    ss.cancel();
+    const u = new SpeechSynthesisUtterance(t.replace(/[*_#`]/g, '')); u.rate = 1; u.pitch = 1.15;
+    u.onstart = () => { speaking = btn; btn.classList.add('on'); btn.setAttribute('aria-pressed', 'true'); btn.title = tr('stopRead'); btn.innerHTML = ICO.stop; setMood('talk', 9e9); };
+    const end = () => { if (speaking === btn) speaking = null; btn.classList.remove('on'); btn.setAttribute('aria-pressed', 'false'); btn.title = tr('read'); btn.innerHTML = ICO.speak; if (mood === 'talk' && !speaking) setMood('happy', 1200); };
+    u.onend = end; u.onerror = end; ss.speak(u);
+  }
+  function setChips(list) {
+    const c = $('oChips'); c.innerHTML = '';
+    list.forEach(x => { const b = document.createElement('button'); b.type = 'button'; b.textContent = x.label; b.onclick = x.fn; c.appendChild(b); });
+  }
+  function today() { try { return new Date().toLocaleDateString('en-CA'); } catch (e) { return ''; } }
+  function mainChips() {
+    if (!cfg) return;
+    let list = CHIPS[cfg.role].slice();
+    if (isAdmin()) { // contextual: follow the dashboard's current class filter and date
+      const c = ctx(), pre = [];
+      if (c.className && c.className !== 'ALL') pre.push('Summarise today’s attendance for ' + c.className);
+      if (c.date && today() && c.date !== today()) pre.push('Summarise attendance for ' + c.date);
+      list = pre.concat(list);
+    }
+    setChips(list.slice(0, 8).map(l => ({ label: l, fn: l === 'Summarise one class' ? classChips : () => ask(l) })));
+  }
+  function classChips() {
+    const sel = document.getElementById('adminClassFilter'), list = [];
+    if (sel) [...sel.options].forEach(o => { if (o.value && o.value !== 'ALL') list.push({ label: o.value, fn: () => { mainChips(); ask('Summarise today’s attendance for ' + o.value); } }); });
+    list.push({ label: '‹ ' + tr('back'), fn: mainChips }); setChips(list);
+  }
+  /* ---- follow-up suggestions: after each answer Oscar offers the natural next questions ----
+     Every item below is an existing suggestion, so it goes through the normal ask() path. Teachers only get teacher lists. */
+  const FOLLOW = {
+    ADMIN: [
+      [/briefing/i, ['Which classes need attention?', 'Compare today with yesterday', 'Show attendance for the last 7 days']],
+      [/who hasn|not submitted|haven.t submitted|missing|pending/i, ['Which teachers have submitted attendance?', 'Summarise today for the whole school', 'Which classes need attention?']],
+      [/teachers.*submitted/i, ['Who hasn’t submitted today?', 'Rank classes by attendance']],
+      [/attention/i, ['Rank classes by attendance', 'Show attendance trends', 'Who hasn’t submitted today?']],
+      [/rank|lowest|highest|\bbest\b|\btop\b/i, ['Which classes need attention?', 'Show attendance trends', 'Compare boys’ and girls’ attendance']],
+      [/boys|girls|gender/i, ['Rank classes by attendance', 'Show attendance trends', 'Which classes need attention?']],
+      [/yesterday|compare/i, ['Which class has the lowest attendance today?', 'Show attendance for the last 7 days']],
+      [/trend|last \d+ days|last seven/i, ['Which classes need attention?', 'Rank classes by attendance', 'Compare boys’ and girls’ attendance']],
+      [/download|report/i, ['Summarise today for the whole school', 'How do I use the system?']],
+      [/use the system|how do i use/i, ['Summarise today for the whole school', 'Who hasn’t submitted today?', 'How do I download a report?']],
+      [/summari|briefing|overview|attendance|today/i, ['Which classes need attention?', 'Compare boys’ and girls’ attendance', 'Rank classes by attendance', 'Who hasn’t submitted today?']]
+    ],
+    STAFF: [
+      [/why|can.?t|cannot/i, ['How do I submit attendance?', 'How do I correct an attendance mistake?']],
+      [/correct|mistake|wrong/i, ['How do I submit attendance?', 'What do the numbers mean?', 'What does attendance percentage mean?']],
+      [/percentage/i, ['What do the numbers mean?', 'Show me today’s attendance summary']],
+      [/numbers|mean/i, ['What does attendance percentage mean?', 'How do I submit attendance?']],
+      [/how do i submit|submit attendance/i, ['How do I correct an attendance mistake?', 'What does attendance percentage mean?', 'Why can’t I submit?']],
+      [/submitted today|what attendance have i/i, ['Show me today’s attendance summary', 'How do I correct an attendance mistake?']],
+      [/summary|today/i, ['What does attendance percentage mean?', 'What do the numbers mean?', 'How do I correct an attendance mistake?']]
+    ]
+  };
+  const sameQ = s => String(s).toLowerCase().replace(/[’']/g, '').replace(/[^\w\s]/g, '').trim();
+  function toChips(list) { return list.map(l => ({ label: l, fn: l === 'Summarise one class' ? classChips : () => ask(l) })); }
+  function followUps(text, r) {
+    if (!cfg) return;
+    let list = [];
+    const sg = r && Array.isArray(r.suggestions) ? r.suggestions.filter(x => typeof x === 'string' && x.trim()).map(x => x.trim().slice(0, 120)).slice(0, 4) : [];
+    if (sg.length) list = sg;                                   // "Did you mean…?" from the backend
+    else {
+      const sel = document.getElementById('adminClassFilter');
+      const classQ = isAdmin() && sel && [...sel.options].some(o => o.value && o.value !== 'ALL' && text.toLowerCase().includes(o.value.toLowerCase()));
+      if (classQ && /summari|attendance|how many/i.test(text)) list = ['Summarise one class', 'Compare boys’ and girls’ attendance', 'Show attendance trends', 'Which classes need attention?'];
+      else { const hit = (FOLLOW[cfg.role] || []).find(x => x[0].test(text)); if (hit) list = hit[1]; }
+    }
+    const asked = sameQ(text), seen = {};
+    list = list.filter(x => { const k = sameQ(x); if (k === asked || seen[k]) return false; seen[k] = 1; return true; }).slice(0, 4);
+    if (!list.length) { mainChips(); return; }
+    const out = toChips(list); out.push({ label: tr('more') + ' ›', fn: mainChips }); setChips(out);
+  }
+  function scheduleFollow(text, r) {
+    const tok = ++fuTok, ms = calm ? 0 : typeMs, go = () => { if (tok === fuTok && !busy && cfg) followUps(text, r); };
+    if (ms) setTimeout(go, ms + 150); else go();            // wait until the answer has finished typing
+  }
+  function catChips(cat) {
+    if (!cfg || busy) return; $('oLangMenu').hidden = true;
+    let l = ((CATS[cfg.role] || {})[cat] || []).slice();
+    if (cat === 'date' && isAdmin()) { const c = ctx(); if (c.date && today() && c.date !== today()) l.unshift('Summarise attendance for ' + c.date); }
+    const out = l.map(q => ({ label: q, fn: () => ask(q) }));
+    if (cat === 'date' && isAdmin()) out.push({ label: 'Summarise one class', fn: classChips });
+    out.push({ label: '‹ ' + tr('back'), fn: mainChips }); setChips(out);
+  }
+  function welcome() {
+    welcomed = true;
+    addBot('Hello ' + cfg.username + '! I’m Oscar, your school attendance assistant. How can I help you today?' +
+      (isAdmin() ? '\nI can brief you on today’s attendance, compare days, spot trends, and open pages for you.' : '\nI can show you step by step how to submit your class attendance.'));
+    mainChips();
+    // administrators get one briefing per Oscar session, built from the real records
+    if (isAdmin()) setTimeout(() => { if (cfg && !busy && welcomed) ask(BRIEF_Q, { silent: true }); }, 500);
+  }
+  function ctx() {
+    if (!isAdmin()) return {};
+    const g = id => (document.getElementById(id) || {}).value || '', a = document.querySelector('.nav button.active');
+    return { date: g('adminDate'), className: g('adminClassFilter'), section: a ? a.id : '' };
+  }
+  // friendly messages only: never show raw server errors, tokens or stack text
+  function friendly(m) {
+    if (/admin access|staff access|not authori[sz]ed|permission/i.test(m)) return tr('errPerm');
+    if (!m || /network|failed to fetch|timeout|timed out|offline|connect|script\.run/i.test(m)) return tr('errNet');
+    return tr('errGeneric');
+  }
+  function ask(text, opts) {
+    opts = opts || {}; text = String(text || '').trim(); if (busy) return;
+    if (!text) { status(tr('empty'), 3000); $('oInput').focus(); return; }
+    if (!navigator.onLine) { status(tr('offlineMsg'), 5000); setMood('error', 1800); return; }
+    finishTyping(); fuTok++;
+    if (!opts.silent) { $('oInput').value = ''; addUser(text); hist.push({ role: 'user', content: text }); }
+    busy = true; $('oSend').disabled = true; setChips([]); $('oLangMenu').hidden = true;
+    const typing = document.createElement('div'); typing.className = 'o-m b typ'; typing.setAttribute('aria-label', tr('checking'));
+    typing.innerHTML = '<div class="dots"><i></i><i></i><i></i></div>' + (isAdmin() ? '<small>' + tr('checking') + '</small>' : '');
+    $('oMsgs').appendChild(typing); scroll(); setMood('think', 9e9);
+    let done = false;
+    const finish = () => { busy = false; $('oSend').disabled = false; typing.remove(); mainChips(); };
+    const c = ctx(); if (isAdmin()) { if (opts.silent) c.auto = true; if (lastIntent) c.oscar = lastIntent; }
+    // safety net: the typing indicator can never stay forever, even if no handler fires
+    const wd = setTimeout(() => {
+      if (done) return; done = true; finish(); if (!opts.silent) hist.pop(); setMood('error', 2600);
+      addBot(tr('errNet'));
+    }, 120000);
+    google.script.run
+      .withSuccessHandler(r => {
+        if (done) return; done = true; clearTimeout(wd); finish();
+        const reply = (r && typeof r.reply === 'string' && r.reply) || tr('errGeneric');
+        lastIntent = (r && r.intent && typeof r.intent === 'object') ? r.intent : null;
+        hist.push({ role: 'assistant', content: reply }); addBot(reply, true, r); setMood('present', Math.max(2500, typeMs + 600)); scheduleFollow(text, r);
+        if ($('oPanel').hidden) { setMood('notify', 2400); showBubble(tr('newReply'), 7000); }
+      })
+      .withFailureHandler(e => {
+        if (done) return; done = true; clearTimeout(wd); finish(); if (!opts.silent) hist.pop(); setMood('error', 2600); const m = (e && e.message) || '';
+        if (/session has expired/i.test(m) && window.handleErr) return handleErr(e);
+        addBot(friendly(m));
+      })
+      .askOscar(cfg.user.token, text, hist.slice(-11, -1), c);
+  }
+  function showBubble(text, ms) {
+    if (!$('oPanel').hidden && !$('oPanel').classList.contains('min')) return;
+    const b = $('oBubble'); b.textContent = text; b.hidden = false; clearTimeout(bubbleTimer); bubbleTimer = setTimeout(() => b.hidden = true, ms || 9000);
+  }
+  function openChat() {
+    clearTimeout(closeT); const p = $('oPanel'); p.classList.remove('out', 'min'); p.hidden = false; $('oBubble').hidden = true;
+    setView(true);
+    if (!welcomed) welcome(); setMood('happy', 1500); setTimeout(() => $('oInput').focus(), 50);
+  }
+  function finishClose() { const p = $('oPanel'); p.hidden = true; p.classList.remove('out'); setView(false); }
+  function closeChat() {
+    clearTimeout(closeT); finishTyping(); stopMic(); $('oLangMenu').hidden = true; $('oConfirm').hidden = true;
+    if (window.speechSynthesis) speechSynthesis.cancel();
+    const p = $('oPanel'); if (p.hidden) { setView(false); return; }
+    p.classList.add('out'); closeT = setTimeout(finishClose, calm ? 0 : 190);
+  }
+
+  /* ---- clear conversation (local chat only: no records, sheets or other users are touched) ---- */
+  function clearChat() {
+    if (busy) return; finishTyping(); fuTok++; $('oConfirm').hidden = true; lastIntent = null;
+    if (window.speechSynthesis) speechSynthesis.cancel();
+    hist = []; $('oMsgs').innerHTML = ''; addBot(tr('cleared')); mainChips();
+  }
+
+  /* ---- voice input (fills the input box only; never auto-sends) ---- */
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  function stopMic() { if (rec && listening) { try { rec.stop(); } catch (e) {} } }
+  function toggleMic() {
+    if (!SR) return; if (listening) { stopMic(); return; }
+    try {
+      rec = new SR(); rec.lang = LANGS[lang].sr; rec.interimResults = true; rec.continuous = false; rec.maxAlternatives = 1;
+      const base = $('oInput').value.trim();
+      rec.onstart = () => { listening = true; micUI(true); status(tr('listening'), 0); };
+      rec.onresult = ev => { let s = ''; for (let i = 0; i < ev.results.length; i++) s += ev.results[i][0].transcript; $('oInput').value = ((base ? base + ' ' : '') + s.trim()).slice(0, 400); };
+      rec.onerror = ev => {
+        const c = ev.error;
+        status(c === 'not-allowed' || c === 'service-not-allowed' ? tr('micDenied') : c === 'no-speech' ? tr('noSpeech') : c === 'language-not-supported' ? tr('micLang') : tr('micErr'));
+      };
+      rec.onend = () => { listening = false; micUI(false); if ($('oStatus').textContent === tr('listening')) status(''); $('oInput').focus(); };
+      rec.start();
+    } catch (e) { listening = false; micUI(false); status(tr('micErr')); }
+  }
+
+  /* ---- wiring (bound once; the IIFE runs a single time) ---- */
+  document.querySelectorAll('#oscar [data-ic]').forEach(b => b.innerHTML = IC[b.dataset.ic]);
+  $('oMic').hidden = !SR;
+  $('oBot').onclick = () => { const p = $('oPanel'); if (p.hidden || p.classList.contains('min')) openChat(); else p.classList.add('min'); };
+  $('oBubble').onclick = openChat;
+  $('oMin').onclick = closeChat;   // minimise = back to the floating robot; the conversation is kept
+  $('oClose').onclick = closeChat;
+  $('oMax').onclick = () => { $('oPanel').classList.toggle('max'); updateMax(); scroll(); };
+  $('oSend').onclick = () => ask($('oInput').value);
+  $('oInput').addEventListener('keydown', e => { if (e.key === 'Enter') ask($('oInput').value); });
+  $('oMic').onclick = toggleMic;
+  $('oTSug').onclick = () => { if (!busy) { $('oLangMenu').hidden = true; mainChips(); } };
+  $('oTAna').onclick = () => catChips('ana');
+  $('oTRank').onclick = () => catChips('rank');
+  $('oTStaff').onclick = () => catChips('staff');
+  $('oTDate').onclick = () => catChips('date');
+  $('oLang').onclick = () => { const m = $('oLangMenu'); m.hidden = !m.hidden; };
+  $('oLangMenu').addEventListener('click', e => {
+    const b = e.target.closest('button[data-l]'); if (!b) return;
+    const was = lang; lang = b.dataset.l; $('oLangMenu').hidden = true; applyLang(); if (cfg && !busy) mainChips();
+    if (lang !== 'en' && lang !== was) status(tr('langNote'), 8000);
+  });
+  $('oClear').onclick = () => { if (!busy) { $('oLangMenu').hidden = true; $('oConfirm').hidden = false; $('oCNo').focus(); } };
+  $('oCNo').onclick = () => { $('oConfirm').hidden = true; };
+  $('oCYes').onclick = clearChat;
+  $('oPanel').addEventListener('click', e => { if (!$('oLangMenu').hidden && !e.target.closest('#oLangMenu,#oLang')) $('oLangMenu').hidden = true; });
+  $('oPanel').addEventListener('keydown', e => {
+    if (e.key !== 'Escape') return;
+    if (!$('oConfirm').hidden) $('oConfirm').hidden = true; else if (!$('oLangMenu').hidden) $('oLangMenu').hidden = true; else closeChat();
+  });
+  window.addEventListener('online', net); window.addEventListener('offline', net);
+  applyLang();
+
+  /* ================= PUBLIC API ================= */
+  window.Oscar = {
+    start(user) {
+      this.stop(); cfg = { user, role: user.role === 'ADMIN' ? 'ADMIN' : 'STAFF', username: user.username };
+      $('oscar').hidden = false; document.body.classList.add('oscar-on');
+      $('oscar').style.setProperty('--os', (isAdmin() ? 128 : 100) + 'px');
+      document.querySelectorAll('#oscar [data-adm]').forEach(b => b.hidden = !isAdmin());
+      applyLang();
+      if (!renderer && !initThree()) { running = false; } else { running = !!renderer; }
+      fit(); popT = 0; hist = []; welcomed = false; lastIntent = null; $('oMsgs').innerHTML = '';
+      if (running) { clock.start(); cancelAnimationFrame(raf); tick(); }
+      setTimeout(() => { if (!cfg) return; setMood('wave', 2600); showBubble(isAdmin() ? 'Hi, I’m Oscar! Want today’s attendance briefing?' : 'Hi, I’m Oscar! Need help submitting attendance?'); }, 900);
+    },
+    stop() {
+      running = false; cancelAnimationFrame(raf); finishTyping(); fuTok++; cfg = null; lastIntent = null; clearTimeout(swapT); clearTimeout(closeT); stopMic();
+      if (window.speechSynthesis) speechSynthesis.cancel();
+      $('oscar').hidden = true; $('oPanel').hidden = true; $('oPanel').classList.remove('out'); $('oBubble').hidden = true;
+      $('oConfirm').hidden = true; $('oLangMenu').hidden = true; status('');
+      toHead(false); $('oBot').classList.remove('away'); document.body.classList.remove('oscar-on');
+    },
+    cheer(msg) { if (!cfg) return; setMood('success', 3000); showBubble(msg || 'Well done!', 6000); },
+    notify(msg) { if (!cfg) return; setMood('notify', 2400); showBubble(msg || tr('newReply'), 7000); }
+  };
+})();
+</script>
+
+  </body>
+</html>

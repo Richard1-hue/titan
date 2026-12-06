@@ -1,0 +1,819 @@
+<!DOCTYPE html>
+<html>
+  <head>
+    <base target="_top">
+  </head>
+  <body>
+    <script>
+/* =========================================================
+   PDF ATTENDANCE REPORTS  (new file: pdf-report.html)
+
+   Adds the "Download PDF" button logic to Reports. Nothing here changes
+   the existing CSV download, filters or any other feature.
+
+   - Builds a real PDF 1.4 file in the browser (no external libraries,
+     no Google Drive/Docs files, no extra Apps Script permissions for the
+     PDF itself). Text uses the standard built-in Helvetica fonts.
+   - Data comes from the server function getPdfReportData() (PdfReport.gs),
+     which is admin-only and validates every filter.
+   - School name, logo and other details come from school-details.html
+     through the existing SCHOOL_INFO / window.SCHOOL object.
+   - Everything lives inside one function; the only things exposed on
+     window are downloadPdfReport() and SchoolPdfReport (for testing).
+   ========================================================= */
+(function () {
+'use strict';
+
+var W_REG=[278,278,355,556,556,889,667,191,333,333,389,584,278,333,278,278,556,556,556,556,556,556,556,556,556,556,278,278,584,584,584,556,1015,667,667,722,722,667,611,778,722,278,500,667,556,833,722,778,667,778,722,667,611,722,667,944,667,667,611,278,278,278,469,556,333,556,556,500,556,556,278,556,556,222,222,500,222,833,556,556,556,556,333,500,278,556,500,722,500,500,500,334,260,334,584,278,278,278,222,556,333,1000,556,556,333,1000,667,333,1000,278,611,278,278,222,222,333,333,350,556,1000,333,1000,500,333,944,278,500,667,278,333,556,556,556,556,260,556,333,737,370,556,584,333,737,333,400,584,278,278,333,556,537,278,333,278,365,556,834,834,834,611,667,667,667,667,667,667,1000,722,667,667,667,667,278,278,278,278,722,722,778,778,778,778,778,584,778,722,722,722,722,667,667,611,556,556,556,556,556,556,889,500,556,556,556,556,278,278,278,278,556,556,556,556,556,556,556,584,611,556,556,556,556,500,556,500];
+var W_BOLD=[278,333,474,556,556,889,722,238,333,333,389,584,278,333,278,278,556,556,556,556,556,556,556,556,556,556,333,333,584,584,584,611,975,722,722,722,722,667,611,778,722,278,556,722,611,833,722,778,667,778,722,667,611,722,667,944,667,667,611,333,278,333,584,556,333,556,611,556,611,556,333,611,611,278,278,556,278,889,611,611,611,611,389,556,333,611,556,778,556,556,500,389,280,389,584,278,278,278,278,556,500,1000,556,556,333,1000,667,333,1000,278,611,278,278,278,278,500,500,350,556,1000,333,1000,556,333,944,278,500,667,278,333,556,556,556,556,280,556,333,737,370,556,584,333,737,333,400,584,278,278,333,611,556,278,333,278,365,556,834,834,834,611,722,722,722,722,722,722,1000,722,667,667,667,667,278,278,278,278,722,722,778,778,778,778,778,584,778,722,722,722,722,667,667,611,556,556,556,556,556,556,889,556,556,556,556,556,278,278,278,278,611,611,611,611,611,611,611,584,611,611,611,611,611,556,611,556];
+
+/* ---------- palette (matches the app's navy/blue theme) ---------- */
+var COL = {
+  navy: '#14306b', pri: '#2456d6', text: '#0f1b33', mut: '#5a667d',
+  line: '#d9e0ee', stripe: '#f4f7fc', soft: '#eef2fa', totalFill: '#e3ebfa',
+  ok: '#12805a', warn: '#b7791f', bad: '#cf3a2f', white: '#ffffff', track: '#e3e8f3'
+};
+
+/* ---------- text encoding: Unicode -> WinAnsi (cp1252) ---------- */
+var CP1252 = {
+  0x20AC: 128, 0x201A: 130, 0x0192: 131, 0x201E: 132, 0x2026: 133, 0x2020: 134, 0x2021: 135,
+  0x02C6: 136, 0x2030: 137, 0x0160: 138, 0x2039: 139, 0x0152: 140, 0x017D: 142, 0x2018: 145,
+  0x2019: 146, 0x201C: 147, 0x201D: 148, 0x2022: 149, 0x2013: 150, 0x2014: 151, 0x02DC: 152,
+  0x2122: 153, 0x0161: 154, 0x203A: 155, 0x0153: 156, 0x017E: 158, 0x0178: 159
+};
+
+/* Returns a string whose char codes are WinAnsi bytes. Unsupported characters become "?". */
+function toWin(s) {
+  s = String(s == null ? '' : s);
+  try { s = s.normalize('NFC'); } catch (e) {}
+  var out = '';
+  for (var i = 0; i < s.length; i++) {
+    var cp = s.codePointAt(i);
+    if (cp > 0xFFFF) i++;
+    if (cp === 9 || cp === 10 || cp === 13 || cp === 0xA0) { out += ' '; continue; }
+    if (cp < 32 || cp === 127) continue;
+    if (cp >= 0x200B && cp <= 0x200F) continue;
+    if (cp === 0xFEFF || (cp >= 0x0300 && cp <= 0x036F)) continue;
+    if (cp === 0x2011 || cp === 0x2012 || cp === 0x2212) { out += '-'; continue; }
+    if (cp < 127 || (cp >= 0xA0 && cp <= 0xFF)) { out += String.fromCharCode(cp); continue; }
+    out += CP1252[cp] ? String.fromCharCode(CP1252[cp]) : '?';
+  }
+  return out;
+}
+
+/* Text width in points. font: 'R' regular, 'B' bold, 'I' italic. */
+function textW(s, font, size) {
+  var w = font === 'B' ? W_BOLD : W_REG, t = toWin(s), sum = 0;
+  for (var i = 0; i < t.length; i++) {
+    var c = t.charCodeAt(i) - 32;
+    sum += (c >= 0 && c < w.length) ? w[c] : 556;
+  }
+  return sum * size / 1000;
+}
+
+function pdfStr(s) {            // PDF literal string from a Unicode string
+  var t = toWin(s), o = '(';
+  for (var i = 0; i < t.length; i++) {
+    var c = t.charCodeAt(i);
+    if (c === 40 || c === 92 || c === 41) o += '\\' + t.charAt(i);
+    else if (c < 32 || c > 126) o += '\\' + ('00' + c.toString(8)).slice(-3);
+    else o += t.charAt(i);
+  }
+  return o + ')';
+}
+
+function hex16(s) {             // UTF-16BE hex string, for document metadata
+  var o = 'FEFF';
+  s = String(s || '');
+  for (var i = 0; i < s.length; i++) o += ('0000' + s.charCodeAt(i).toString(16).toUpperCase()).slice(-4);
+  return '<' + o + '>';
+}
+
+function ellipsize(s, font, size, maxW) {
+  s = String(s == null ? '' : s).replace(/\s+/g, ' ').trim();
+  if (textW(s, font, size) <= maxW) return s;
+  while (s.length > 1 && textW(s + '\u2026', font, size) > maxW) s = s.slice(0, -1);
+  return s.replace(/\s+$/, '') + '\u2026';
+}
+
+function splitLong(word, font, size, maxW) {
+  var parts = [], cur = '';
+  for (var i = 0; i < word.length; i++) {
+    if (cur && textW(cur + word.charAt(i), font, size) > maxW) { parts.push(cur); cur = ''; }
+    cur += word.charAt(i);
+  }
+  if (cur) parts.push(cur);
+  return parts;
+}
+
+/* Wrap to at most maxLines lines; the last line gets an ellipsis if text is cut. */
+function wrap(s, font, size, maxW, maxLines) {
+  var words = String(s == null ? '' : s).split(/\s+/).filter(Boolean), tokens = [];
+  words.forEach(function (w) {
+    if (textW(w, font, size) > maxW) tokens = tokens.concat(splitLong(w, font, size, maxW));
+    else tokens.push(w);
+  });
+  var lines = [], cur = '';
+  tokens.forEach(function (t) {
+    var tryLine = cur ? cur + ' ' + t : t;
+    if (cur && textW(tryLine, font, size) > maxW) { lines.push(cur); cur = t; } else cur = tryLine;
+  });
+  if (cur) lines.push(cur);
+  if (!lines.length) lines = [''];
+  if (maxLines && lines.length > maxLines) {
+    var rest = lines.slice(maxLines - 1).join(' ');
+    lines = lines.slice(0, maxLines - 1);
+    lines.push(ellipsize(rest, font, size, maxW));
+  }
+  return lines;
+}
+
+/* Pick the largest font size (from start down to min) at which s fits in maxLines lines. */
+function fitText(s, font, start, min, maxW, maxLines) {
+  var size = start;
+  while (size > min) {
+    var l = wrap(s, font, size, maxW, 0);
+    if (l.length <= maxLines) return { size: size, lines: l };
+    size -= 0.5;
+  }
+  return { size: min, lines: wrap(s, font, min, maxW, maxLines) };
+}
+
+/* ---------- formatting ---------- */
+var MONTHS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+var DAYS = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
+
+function fmtInt(n) { return String(Math.round(Number(n) || 0)).replace(/\B(?=(\d{3})+(?!\d))/g, ','); }
+function fmtPct(n) { return (Number(n) || 0).toFixed(2) + '%'; }
+function parts(iso) { var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso)); return m ? { y: +m[1], m: +m[2], d: +m[3] } : null; }
+function fmtDate(iso) { var p = parts(iso); return p ? (p.d < 10 ? '0' : '') + p.d + ' ' + MONTHS[p.m - 1] + ' ' + p.y : String(iso || ''); }
+function fmtShort(iso, withYear) { var p = parts(iso); return p ? (p.d < 10 ? '0' : '') + p.d + ' ' + MONTHS[p.m - 1] + (withYear ? " '" + String(p.y).slice(2) : '') : String(iso || ''); }
+function fmtDow(iso) { var p = parts(iso); return p ? DAYS[new Date(Date.UTC(p.y, p.m - 1, p.d)).getUTCDay()] + ', ' + fmtDate(iso) : String(iso || ''); }
+function pctColor(p) { return p >= 90 ? COL.ok : p >= 75 ? COL.warn : COL.bad; }
+
+/* ---------- low level PDF drawing (page = list of operators; y measured from the top) ---------- */
+function n2(x) { var s = (Math.round(x * 100) / 100).toFixed(2); return s.replace(/\.?0+$/, '') || '0'; }
+function rgb(hex) {
+  var h = String(hex).replace('#', '');
+  return [0, 2, 4].map(function (i) { return (Math.round(parseInt(h.substr(i, 2), 16) / 255 * 1000) / 1000); }).join(' ');
+}
+
+function Pg(W, H, logo) { this.W = W; this.H = H; this.o = []; this.logo = logo; }
+
+Pg.prototype.path = function (d, fill, stroke, lw, dash) {
+  var o = this.o, op = '';
+  if (fill) o.push(rgb(fill) + ' rg');
+  if (stroke) o.push(rgb(stroke) + ' RG ' + n2(lw || 0.5) + ' w');
+  if (dash) o.push('[' + dash + '] 0 d');
+  op = fill && stroke ? 'B' : fill ? 'f' : 'S';
+  o.push(d + ' ' + op);
+  if (dash) o.push('[] 0 d');
+};
+Pg.prototype.rrPath = function (x, y, w, h, r) {
+  var H = this.H, b = H - y - h;                 // bottom edge in PDF space
+  r = Math.max(0, Math.min(r || 0, w / 2, h / 2));
+  if (!r) return n2(x) + ' ' + n2(b) + ' ' + n2(w) + ' ' + n2(h) + ' re';
+  var k = 0.5523 * r, t = b + h, rgt = x + w;
+  return [
+    n2(x + r) + ' ' + n2(b) + ' m', n2(rgt - r) + ' ' + n2(b) + ' l',
+    n2(rgt - r + k) + ' ' + n2(b) + ' ' + n2(rgt) + ' ' + n2(b + r - k) + ' ' + n2(rgt) + ' ' + n2(b + r) + ' c',
+    n2(rgt) + ' ' + n2(t - r) + ' l',
+    n2(rgt) + ' ' + n2(t - r + k) + ' ' + n2(rgt - r + k) + ' ' + n2(t) + ' ' + n2(rgt - r) + ' ' + n2(t) + ' c',
+    n2(x + r) + ' ' + n2(t) + ' l',
+    n2(x + r - k) + ' ' + n2(t) + ' ' + n2(x) + ' ' + n2(t - r + k) + ' ' + n2(x) + ' ' + n2(t - r) + ' c',
+    n2(x) + ' ' + n2(b + r) + ' l',
+    n2(x) + ' ' + n2(b + r - k) + ' ' + n2(x + r - k) + ' ' + n2(b) + ' ' + n2(x + r) + ' ' + n2(b) + ' c h'
+  ].join(' ');
+};
+Pg.prototype.box = function (x, y, w, h, o) {
+  o = o || {};
+  this.path(this.rrPath(x, y, w, h, o.r), o.fill, o.stroke, o.lw);
+};
+Pg.prototype.line = function (x1, y1, x2, y2, col, lw, dash) {
+  this.path(n2(x1) + ' ' + n2(this.H - y1) + ' m ' + n2(x2) + ' ' + n2(this.H - y2) + ' l', null, col, lw, dash);
+};
+Pg.prototype.circle = function (cx, cy, r, fill, stroke, lw) {
+  var k = 0.5523 * r, x = cx, y = this.H - cy;
+  var d = [n2(x + r) + ' ' + n2(y) + ' m',
+    n2(x + r) + ' ' + n2(y + k) + ' ' + n2(x + k) + ' ' + n2(y + r) + ' ' + n2(x) + ' ' + n2(y + r) + ' c',
+    n2(x - k) + ' ' + n2(y + r) + ' ' + n2(x - r) + ' ' + n2(y + k) + ' ' + n2(x - r) + ' ' + n2(y) + ' c',
+    n2(x - r) + ' ' + n2(y - k) + ' ' + n2(x - k) + ' ' + n2(y - r) + ' ' + n2(x) + ' ' + n2(y - r) + ' c',
+    n2(x + k) + ' ' + n2(y - r) + ' ' + n2(x + r) + ' ' + n2(y - k) + ' ' + n2(x + r) + ' ' + n2(y) + ' c h'].join(' ');
+  this.path(d, fill, stroke, lw);
+};
+Pg.prototype.poly = function (pts, fill, stroke, lw, close, alphaGs) {
+  var H = this.H, d = pts.map(function (p, i) { return n2(p[0]) + ' ' + n2(H - p[1]) + (i ? ' l' : ' m'); }).join(' ');
+  if (close) d += ' h';
+  if (alphaGs) this.o.push('q /' + alphaGs + ' gs');
+  if (stroke && !fill) { this.o.push('1 j 1 J'); }
+  this.path(d, fill, stroke, lw);
+  if (alphaGs) this.o.push('Q');
+};
+/* Draw text. align: 'l' (x = left), 'r' (x = right edge), 'c' (x = centre). y = baseline. */
+Pg.prototype.text = function (s, x, y, o) {
+  o = o || {};
+  var font = o.font || 'R', size = o.size || 9, w = textW(s, font, size);
+  if (o.align === 'r') x -= w; else if (o.align === 'c') x -= w / 2;
+  this.o.push('BT /' + ({ R: 'F1', B: 'F2', I: 'F3' })[font] + ' ' + n2(size) + ' Tf ' + rgb(o.color || COL.text) + ' rg ' +
+    n2(x) + ' ' + n2(this.H - y) + ' Td ' + pdfStr(s) + ' Tj ET');
+  return w;
+};
+Pg.prototype.textRot = function (s, cx, cy, deg, font, size, col, gs) {
+  var w = textW(s, font, size), a = deg * Math.PI / 180, c = Math.cos(a), sn = Math.sin(a);
+  var x = cx - (w / 2) * c + (size * 0.33) * sn, y = (this.H - cy) - (w / 2) * sn - (size * 0.33) * c;
+  this.o.push('q /' + gs + ' gs BT /' + ({ R: 'F1', B: 'F2', I: 'F3' })[font] + ' ' + n2(size) + ' Tf ' + rgb(col) + ' rg ' +
+    n2(c) + ' ' + n2(sn) + ' ' + n2(-sn) + ' ' + n2(c) + ' ' + n2(x) + ' ' + n2(y) + ' Tm ' + pdfStr(s) + ' Tj ET Q');
+};
+/* Place the school logo inside a box, keeping its proportions. */
+Pg.prototype.drawLogo = function (x, y, bw, bh) {
+  if (!this.logo) return;
+  var s = Math.min(bw / this.logo.w, bh / this.logo.h), w = this.logo.w * s, h = this.logo.h * s;
+  this.o.push('q ' + n2(w) + ' 0 0 ' + n2(h) + ' ' + n2(x + (bw - w) / 2) + ' ' + n2(this.H - y - bh + (bh - h) / 2) + ' cm /Im1 Do Q');
+};
+
+/* ---------- PDF file writer ---------- */
+function latin1(s) { var u = new Uint8Array(s.length); for (var i = 0; i < s.length; i++) u[i] = s.charCodeAt(i) & 255; return u; }
+
+function deflate(u8) {
+  if (typeof CompressionStream === 'undefined' || typeof Response === 'undefined') return Promise.resolve(null);
+  try {
+    var cs = new CompressionStream('deflate'), wr = cs.writable.getWriter();
+    wr.write(u8); wr.close();
+    return new Response(cs.readable).arrayBuffer().then(function (b) { return new Uint8Array(b); }, function () { return null; });
+  } catch (e) { return Promise.resolve(null); }
+}
+
+/* pages: [Pg]; meta: {title, author, subject, created: Date}; logo: {w,h,rgb,alpha}|null */
+function serialize(pages, W, H, meta, logo) {
+  var objs = [];                                   // index = object number - 1
+  function add(dict, stream) { objs.push({ dict: dict, stream: stream || null }); return objs.length; }
+
+  var fontDict = function (n) { return '<< /Type /Font /Subtype /Type1 /BaseFont /' + n + ' /Encoding /WinAnsiEncoding >>'; };
+  add('<< /Type /Catalog /Pages 2 0 R /Lang (en) /ViewerPreferences << /DisplayDocTitle true >> >>');   // 1
+  add('PAGES_PLACEHOLDER');                                                                              // 2
+  add(fontDict('Helvetica'));                                                                            // 3 F1
+  add(fontDict('Helvetica-Bold'));                                                                       // 4 F2
+  add(fontDict('Helvetica-Oblique'));                                                                    // 5 F3
+  add('<< /Type /ExtGState /ca 0.055 /CA 0.055 >>');                                                     // 6 GS1 (watermark)
+  add('<< /Type /ExtGState /ca 0.12 /CA 0.12 >>');                                                       // 7 GS2 (chart area)
+  var d = meta.created, pad = function (v) { return ('0' + v).slice(-2); };
+  var stamp = 'D:' + d.getUTCFullYear() + pad(d.getUTCMonth() + 1) + pad(d.getUTCDate()) + pad(d.getUTCHours()) + pad(d.getUTCMinutes()) + pad(d.getUTCSeconds()) + 'Z';
+  add('<< /Title ' + hex16(meta.title) + ' /Author ' + hex16(meta.author) + ' /Subject ' + hex16(meta.subject) +
+      ' /Creator ' + hex16('School Attendance System') + ' /Producer ' + hex16('School Attendance System') + ' /CreationDate (' + stamp + ') >>');   // 8
+
+  var jobs = [], imgId = 0, smaskId = 0;
+  if (logo) {
+    if (logo.alpha) { smaskId = add('SMASK'); jobs.push({ id: smaskId, data: logo.alpha, dict: '/Type /XObject /Subtype /Image /Width ' + logo.w + ' /Height ' + logo.h + ' /ColorSpace /DeviceGray /BitsPerComponent 8' }); }
+    imgId = add('IMG');
+    jobs.push({ id: imgId, data: logo.rgb, dict: '/Type /XObject /Subtype /Image /Width ' + logo.w + ' /Height ' + logo.h + ' /ColorSpace /DeviceRGB /BitsPerComponent 8' + (smaskId ? ' /SMask ' + smaskId + ' 0 R' : '') });
+  }
+  var kids = [];
+  pages.forEach(function (pg) {
+    var pid = add('PAGE'), cid = add('CONTENT');
+    kids.push(pid + ' 0 R');
+    jobs.push({ id: cid, data: latin1(pg.o.join('\n')), dict: '' });
+    objs[pid - 1].dict = '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ' + n2(W) + ' ' + n2(H) + '] /Contents ' + cid + ' 0 R >>';
+  });
+  objs[1].dict = '<< /Type /Pages /Count ' + pages.length + ' /Kids [' + kids.join(' ') + '] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> /ExtGState << /GS1 6 0 R /GS2 7 0 R >>' +
+    (imgId ? ' /XObject << /Im1 ' + imgId + ' 0 R >>' : '') + ' >> >>';
+
+  /* compress every stream when the browser supports it */
+  var chain = Promise.resolve();
+  jobs.forEach(function (j) {
+    chain = chain.then(function () { return deflate(j.data); }).then(function (z) {
+      var body = z || j.data;
+      objs[j.id - 1].dict = '<< ' + j.dict + (z ? ' /Filter /FlateDecode' : '') + ' /Length ' + body.length + ' >>';
+      objs[j.id - 1].stream = body;
+    });
+  });
+
+  return chain.then(function () {
+    var chunks = [], offsets = [], pos = 0;
+    function put(x) { var u = typeof x === 'string' ? latin1(x) : x; chunks.push(u); pos += u.length; }
+    put('%PDF-1.4\n%\u00E2\u00E3\u00CF\u00D3\n');
+    objs.forEach(function (o, i) {
+      offsets[i] = pos;
+      put((i + 1) + ' 0 obj\n' + o.dict + '\n');
+      if (o.stream) { put('stream\n'); put(o.stream); put('\nendstream\n'); }
+      put('endobj\n');
+    });
+    var xref = pos;
+    put('xref\n0 ' + (objs.length + 1) + '\n0000000000 65535 f \n');
+    offsets.forEach(function (o) { put(('0000000000' + o).slice(-10) + ' 00000 n \n'); });
+    put('trailer\n<< /Size ' + (objs.length + 1) + ' /Root 1 0 R /Info 8 0 R >>\nstartxref\n' + xref + '\n%%EOF\n');
+    var out = new Uint8Array(pos), at = 0;
+    chunks.forEach(function (c) { out.set(c, at); at += c.length; });
+    return out;
+  });
+}
+
+/* ---------- report layout ---------- */
+function schoolLines(S) {                      // optional extra details from school-details.html
+  var pick = function (keys) { for (var i = 0; i < keys.length; i++) { var v = S[keys[i]]; if (v != null && String(v).trim()) return String(v).trim(); } return ''; };
+  var motto = pick(['motto', 'slogan', 'tagline']);
+  var contact = [pick(['address', 'location']), pick(['phone', 'tel', 'telephone']), pick(['email']), pick(['website', 'web', 'url'])].filter(Boolean).join('  \u2022  ');
+  return { motto: motto, contact: contact };
+}
+
+function Report(data, school, logo) {
+  var isAll = data.reportType === 'ALL';
+  this.isAll = isAll;
+  this.data = data;
+  this.S = school;
+  this.logo = logo;
+  this.W = isAll ? 841.89 : 595.28;
+  this.H = isAll ? 595.28 : 841.89;
+  this.mx = 36;
+  this.top = 34;
+  this.tw = this.W - 2 * this.mx;
+  this.bottom = this.H - 52;
+  this.pages = [];
+  this.title = isAll ? 'School Attendance Report' : 'Class Attendance Report';
+  this.period = fmtDate(data.startDate) + ' \u2013 ' + fmtDate(data.endDate);
+  if (data.startDate === data.endDate) this.period = fmtDate(data.startDate);
+  this.newPage(true);
+}
+
+Report.prototype.newPage = function (first) {
+  this.pg = new Pg(this.W, this.H, this.logo);
+  this.pages.push(this.pg);
+  this.y = first ? this.headerFirst() : this.headerRunning();
+};
+
+Report.prototype.ensure = function (h) {
+  if (this.y + h > this.bottom) { this.newPage(false); return true; }
+  return false;
+};
+
+/* Big header on page 1: logo, school name, extra details and the report identification block. */
+Report.prototype.headerFirst = function () {
+  var pg = this.pg, S = this.S, x = this.mx, y = this.top, box = 58, tx = x, d = this.data;
+  if (this.logo) { pg.drawLogo(x, y, box, box); tx = x + box + 14; }
+
+  var right = [{ t: this.title, f: 'B', s: 15, c: COL.pri }];
+  right.push({ t: 'Period: ' + this.period, f: 'R', s: 9, c: COL.text });
+  if (this.isAll) right.push({ t: 'Scope: All classes', f: 'R', s: 9, c: COL.text });
+  right.push({ t: 'Generated: ' + d.generatedAt, f: 'R', s: 9, c: COL.mut });
+  var rw = 0;
+  right.forEach(function (r) { rw = Math.max(rw, textW(r.t, r.f, r.s)); });
+  var rightX = this.W - this.mx, leftMax = rightX - rw - 22 - tx;
+  if (leftMax < 150) leftMax = 150;
+
+  var ry = y + 14, ri;
+  for (ri = 0; ri < right.length; ri++) {
+    pg.text(right[ri].t, rightX, ry, { font: right[ri].f, size: right[ri].s, color: right[ri].c, align: 'r' });
+    ry += ri === 0 ? 16 : 12.5;
+  }
+
+  var fit = fitText(S.name, 'B', 19, 11, leftMax, 2), ly = y + 4 + fit.size * 0.8;
+  fit.lines.forEach(function (l) { pg.text(l, tx, ly, { font: 'B', size: fit.size, color: COL.navy }); ly += fit.size * 1.15; });
+  var ex = schoolLines(S);
+  if (ex.motto) { ly += 1; pg.text(ellipsize(ex.motto, 'I', 9.5, leftMax), tx, ly, { font: 'I', size: 9.5, color: COL.mut }); ly += 12; }
+  if (ex.contact) { ly += 1; pg.text(ellipsize(ex.contact, 'R', 8, leftMax), tx, ly, { font: 'R', size: 8, color: COL.mut }); ly += 11; }
+
+  var bottom = Math.max(y + box, ly - 4, ry - 6) + 8;
+  pg.line(this.mx, bottom, this.W - this.mx, bottom, COL.pri, 1.6);
+  pg.line(this.mx, bottom + 3, this.W - this.mx, bottom + 3, COL.line, 0.6);
+  return bottom + 16;
+};
+
+/* Compact header on later pages. */
+Report.prototype.headerRunning = function () {
+  var pg = this.pg, x = this.mx, y = this.top - 6, tx = x;
+  if (this.logo) { pg.drawLogo(x, y, 24, 24); tx = x + 32; }
+  var rightTxt = this.isAll ? this.title + '  |  ' + this.period : this.data.className + '  |  ' + this.period;
+  var nameFit = fitText(this.S.name, 'B', 11, 8.5, (this.W - this.mx - tx) * 0.62, 1);
+  var nameTxt = nameFit.lines[0], nameW = textW(nameTxt, 'B', nameFit.size);
+  var rightMax = this.W - this.mx - tx - nameW - 24;
+  pg.text(nameTxt, tx, y + 16, { font: 'B', size: nameFit.size, color: COL.navy });
+  if (rightMax > 60) pg.text(ellipsize(rightTxt, 'R', 8.5, rightMax), this.W - this.mx, y + 15, { size: 8.5, color: COL.mut, align: 'r' });
+  pg.line(this.mx, y + 30, this.W - this.mx, y + 30, COL.pri, 1.1);
+  return y + 30 + 14;
+};
+
+Report.prototype.sectionTitle = function (text) {
+  this.pg.box(this.mx, this.y - 9.5, 3, 12, { fill: COL.pri });
+  this.pg.text(text, this.mx + 9, this.y, { font: 'B', size: 11.5, color: COL.navy });
+  this.y += 14;
+};
+
+Report.prototype.note = function (text, size) {
+  var self = this, s = size || 7.8;
+  wrap(text, 'I', s, this.tw, 4).forEach(function (l) { self.pg.text(l, self.mx, self.y, { font: 'I', size: s, color: COL.mut }); self.y += s + 3; });
+};
+
+/* Summary tile. o.hi = highlighted (filled) tile; o.accent = left bar colour. */
+Report.prototype.tile = function (x, y, w, h, label, value, sub, o) {
+  o = o || {};
+  var pg = this.pg, hi = !!o.hi;
+  pg.box(x, y, w, h, { fill: hi ? COL.pri : COL.stripe, stroke: hi ? COL.pri : COL.line, lw: 0.6, r: 5 });
+  if (!hi) pg.box(x, y + 6, 3, h - 12, { fill: o.accent || COL.pri, r: 1.5 });
+  var lc = hi ? '#dbe6ff' : COL.mut, vc = hi ? COL.white : (o.color || COL.text), sc = hi ? '#dbe6ff' : COL.mut;
+  var ix = x + 11, iw = w - 16;
+  pg.text(ellipsize(label.toUpperCase(), 'B', 6.8, iw), ix, y + 13, { font: 'B', size: 6.8, color: lc });
+  var vs = 17;
+  while (vs > 9 && textW(value, 'B', vs) > iw) vs -= 0.5;
+  pg.text(value, ix, y + 13 + 5 + vs * 0.82, { font: 'B', size: vs, color: vc });
+  if (sub) pg.text(ellipsize(sub, 'R', 6.8, iw), ix, y + h - 7, { size: 6.8, color: sc });
+};
+
+/* Generic table. cols: [{label, w (fraction), kind: 'text'|'int'|'pct'}]. rows: [{cells, kind, pct}] */
+Report.prototype.table = function (cols, rows, o) {
+  var self = this, pad = 7, hdrH = o.hdrH || 28, lineH = 10.5, rowMin = o.rowH || 21;
+  var xs = [], acc = this.mx;
+  cols.forEach(function (c) { xs.push(acc); c.px = c.w * self.tw; acc += c.px; });
+
+  function header() {
+    var pg = self.pg;
+    pg.box(self.mx, self.y, self.tw, hdrH, { fill: COL.navy });
+    cols.forEach(function (c, i) {
+      var ls = c.label.split('\n'), top = self.y + (hdrH - ls.length * 10) / 2 + 8;
+      ls.forEach(function (l, k) {
+        var tx = c.kind === 'text' ? xs[i] + pad : xs[i] + c.px - pad - (c.kind === 'pct' ? 2 : 0);
+        pg.text(l, tx, top + k * 10, { font: 'B', size: 8, color: COL.white, align: c.kind === 'text' ? 'l' : 'r' });
+      });
+    });
+    self.y += hdrH;
+  }
+
+  function layout(row) {
+    var lines = null, h = rowMin;
+    cols.forEach(function (c, i) {
+      if (c.kind === 'text') {
+        lines = wrap(String(row.cells[i]), row.kind === 'total' ? 'B' : 'R', 9, c.px - 2 * pad, 2);
+        h = Math.max(h, lines.length * lineH + 10);
+      }
+    });
+    return { lines: lines, h: h };
+  }
+
+  var first = layout(rows[0]);
+  if (this.y + hdrH + first.h > this.bottom) this.newPage(false);
+  header();
+
+  rows.forEach(function (row, idx) {
+    var L = layout(row);
+    if (self.y + L.h > self.bottom) { self.newPage(false); header(); }
+    var pg = self.pg, y = self.y, total = row.kind === 'total', empty = row.kind === 'empty';
+    if (total) pg.box(self.mx, y, self.tw, L.h, { fill: COL.totalFill });
+    else if (idx % 2 === 1) pg.box(self.mx, y, self.tw, L.h, { fill: COL.stripe });
+    cols.forEach(function (c, i) {
+      var v = String(row.cells[i]), cx = xs[i], mid = y + L.h / 2;
+      if (c.kind === 'text') {
+        var nl = L.lines.length, base = mid - (nl - 1) * lineH / 2 + 3.2;
+        L.lines.forEach(function (l, k) { pg.text(l, cx + pad, base + k * lineH, { font: total ? 'B' : 'R', size: 9, color: total ? COL.navy : COL.text }); });
+      } else if (c.kind === 'pct') {
+        var p = row.pct;
+        if (p == null) { pg.text(empty ? 'No records' : '\u2013', cx + c.px - pad - 2, mid + 3.2, { font: 'I', size: 8.5, color: COL.mut, align: 'r' }); }
+        else {
+          var col = pctColor(p), tw = textW(v, 'B', 9);
+          pg.text(v, cx + c.px - pad - 2, mid + 3.2, { font: 'B', size: 9, color: col, align: 'r' });
+          var bw = Math.min(52, c.px - tw - 2 * pad - 12);
+          if (bw > 18) {
+            pg.box(cx + pad, mid - 2, bw, 4, { fill: COL.track, r: 2 });
+            pg.box(cx + pad, mid - 2, Math.max(2, bw * Math.min(100, p) / 100), 4, { fill: col, r: 2 });
+          }
+        }
+      } else {
+        pg.text(v, cx + c.px - pad, mid + 3.2, { font: total ? 'B' : 'R', size: 9, color: empty ? COL.mut : (total ? COL.navy : COL.text), align: 'r' });
+      }
+    });
+    if (total) pg.line(self.mx, y, self.mx + self.tw, y, COL.navy, 1.1);
+    pg.line(self.mx, y + L.h, self.mx + self.tw, y + L.h, total ? COL.navy : COL.line, total ? 1.1 : 0.5);
+    self.y += L.h;
+  });
+};
+
+/* ---------- TYPE A: all classes (landscape) ---------- */
+Report.prototype.buildAll = function () {
+  var d = this.data, s = d.summary, m = d.meta, pg = this.pg;
+  var gap = 8, tw = (this.tw - 6 * gap) / 7, th = 52, x = this.mx, y = this.y;
+  var tiles = [
+    ['Boys present', fmtInt(s.boysPresent), s.boysTotal > 0 ? fmtPct(s.boysPercentage) + ' of boys' : '', { accent: '#2f6fed' }],
+    ['Boys absent', fmtInt(s.boysAbsent), s.boysTotal > 0 ? fmtPct(100 - s.boysPercentage) + ' of boys' : '', { accent: '#2f6fed' }],
+    ['Girls present', fmtInt(s.girlsPresent), s.girlsTotal > 0 ? fmtPct(s.girlsPercentage) + ' of girls' : '', { accent: '#c2418a' }],
+    ['Girls absent', fmtInt(s.girlsAbsent), s.girlsTotal > 0 ? fmtPct(100 - s.girlsPercentage) + ' of girls' : '', { accent: '#c2418a' }],
+    ['Total present', fmtInt(s.present), 'of ' + fmtInt(s.total) + ' recorded', { accent: COL.ok }],
+    ['Total absent', fmtInt(s.absent), 'of ' + fmtInt(s.total) + ' recorded', { accent: COL.bad }],
+    ['Overall attendance', fmtPct(s.percentage), 'weighted, all classes', { hi: true }]
+  ];
+  var self = this;
+  tiles.forEach(function (t, i) { self.tile(x + i * (tw + gap), y, tw, th, t[0], t[1], t[2], t[3]); });
+  this.y = y + th + 14;
+
+  var multi = m.datesWithRecords > 1;
+  this.note(m.classesWithRecords + ' of ' + m.classesListed + ' classes have attendance records in this period  \u2022  ' + fmtInt(m.recordCount) +
+    ' records submitted  \u2022  attendance was recorded on ' + m.schoolDaysWithRecords + ' school day' + (m.schoolDaysWithRecords === 1 ? '' : 's') +
+    ' (' + fmtDate(m.firstRecordDate) + (m.firstRecordDate === m.lastRecordDate ? '' : ' \u2013 ' + fmtDate(m.lastRecordDate)) + ').');
+  this.note((multi ? 'Present and absent figures are cumulative attendance marks over the period (one student present for one day counts as one). ' : 'Figures are head counts for this date. ') +
+    'Attendance % = total present \u00F7 total recorded, calculated from the combined figures (not an average of class percentages).  Colour guide: green 90% and above, amber 75\u201389.99%, red below 75%.');
+  this.y += 6;
+
+  var cols = [
+    { label: 'Class', w: 0.235, kind: 'text' },
+    { label: 'Boys\nPresent', w: 0.10, kind: 'int' }, { label: 'Boys\nAbsent', w: 0.10, kind: 'int' },
+    { label: 'Girls\nPresent', w: 0.10, kind: 'int' }, { label: 'Girls\nAbsent', w: 0.10, kind: 'int' },
+    { label: 'Total\nPresent', w: 0.105, kind: 'int' }, { label: 'Total\nAbsent', w: 0.105, kind: 'int' },
+    { label: 'Attendance\n%', w: 0.155, kind: 'pct' }
+  ];
+  var rows = d.classes.map(function (c) {
+    if (!c.hasRecords) return { kind: 'empty', pct: null, cells: [c.name, '\u2013', '\u2013', '\u2013', '\u2013', '\u2013', '\u2013', ''] };
+    return { kind: 'data', pct: c.percentage, cells: [c.name, fmtInt(c.boysPresent), fmtInt(c.boysAbsent), fmtInt(c.girlsPresent), fmtInt(c.girlsAbsent), fmtInt(c.present), fmtInt(c.absent), fmtPct(c.percentage)] };
+  });
+  rows.push({ kind: 'total', pct: s.percentage, cells: ['TOTAL \u2013 ALL CLASSES', fmtInt(s.boysPresent), fmtInt(s.boysAbsent), fmtInt(s.girlsPresent), fmtInt(s.girlsAbsent), fmtInt(s.present), fmtInt(s.absent), fmtPct(s.percentage)] });
+  this.table(cols, rows, { hdrH: 28, rowH: 22 });
+};
+
+/* ---------- TYPE B: single class (portrait) ---------- */
+Report.prototype.buildClass = function () {
+  var d = this.data, s = d.summary, daily = d.daily, pg = this.pg, self = this;
+  var multi = daily.length > 1;
+
+  /* 1. class identification */
+  var bh = 62, bx = this.mx, by = this.y;
+  pg.box(bx, by, this.tw, bh, { fill: COL.stripe, stroke: COL.line, lw: 0.7, r: 8 });
+  pg.box(bx, by + 8, 4, bh - 16, { fill: COL.pri, r: 2 });
+  pg.text('CLASS ATTENDANCE REPORT', bx + 18, by + 17, { font: 'B', size: 7.5, color: COL.mut });
+  var fit = fitText(d.className, 'B', 24, 12, this.tw * 0.55, 2), ny = by + 22 + fit.size * 0.82;
+  if (fit.lines.length > 1) ny = by + 20 + fit.size * 0.75;
+  fit.lines.forEach(function (l) { pg.text(l, bx + 18, ny, { font: 'B', size: fit.size, color: COL.navy }); ny += fit.size * 1.12; });
+  var rx = bx + this.tw - 16;
+  pg.text('REPORTING PERIOD', rx, by + 17, { font: 'B', size: 7.5, color: COL.mut, align: 'r' });
+  pg.text(this.period, rx, by + 32, { font: 'B', size: 11, color: COL.text, align: 'r' });
+  pg.text('Generated ' + d.generatedAt, rx, by + 48, { size: 8.5, color: COL.mut, align: 'r' });
+  this.y = by + bh + 22;
+
+  /* 2. overview */
+  this.sectionTitle('Attendance overview');
+  var gap = 8, tw = (this.tw - 3 * gap) / 4, th = 54, y0 = this.y + 2;
+  var roll = d.roll, rollSub = roll.min !== roll.max ? 'varied ' + fmtInt(roll.min) + '\u2013' + fmtInt(roll.max) + ' in period' : 'as at ' + fmtShort(roll.latestDate, true);
+  var r1 = [
+    ['Students on roll', fmtInt(roll.latest), rollSub, { accent: COL.navy }],
+    ['Total present', fmtInt(s.present), 'of ' + fmtInt(s.total) + ' recorded', { accent: COL.ok }],
+    ['Total absent', fmtInt(s.absent), 'of ' + fmtInt(s.total) + ' recorded', { accent: COL.bad }],
+    ['Attendance', fmtPct(s.percentage), 'weighted for the period', { hi: true }]
+  ];
+  var r2 = [
+    ['Boys present', fmtInt(s.boysPresent), s.boysTotal > 0 ? fmtPct(s.boysPercentage) + ' attendance' : '', { accent: '#2f6fed' }],
+    ['Boys absent', fmtInt(s.boysAbsent), s.boysTotal > 0 ? fmtPct(100 - s.boysPercentage) + ' absence' : '', { accent: '#2f6fed' }],
+    ['Girls present', fmtInt(s.girlsPresent), s.girlsTotal > 0 ? fmtPct(s.girlsPercentage) + ' attendance' : '', { accent: '#c2418a' }],
+    ['Girls absent', fmtInt(s.girlsAbsent), s.girlsTotal > 0 ? fmtPct(100 - s.girlsPercentage) + ' absence' : '', { accent: '#c2418a' }]
+  ];
+  r1.forEach(function (t, i) { self.tile(self.mx + i * (tw + gap), y0, tw, th, t[0], t[1], t[2], t[3]); });
+  r2.forEach(function (t, i) { self.tile(self.mx + i * (tw + gap), y0 + th + gap, tw, th, t[0], t[1], t[2], t[3]); });
+  this.y = y0 + 2 * th + gap + 12;
+  this.note(multi
+    ? 'Present and absent figures are cumulative attendance marks over ' + daily.length + ' recorded days (one student present for one day counts as one). Attendance % = total present \u00F7 total recorded.'
+    : 'Figures are head counts for this date.');
+  this.y += 14;
+
+  /* 3. trend */
+  this.ensure(34 + 180);
+  this.sectionTitle('Attendance trend');
+  if (multi) this.trend(daily, s.percentage);
+  else { this.note('A trend chart needs at least two recorded days. Only one day of attendance was recorded in this period.', 8.5); this.y += 6; }
+  this.y += 22;
+
+  /* 4. highlights */
+  this.ensure(14 + 2 * 50 + 8 + 12 + 48);
+  this.sectionTitle('Highlights');
+  var hy = this.y + 2, hw = (this.tw - gap) / 2, hh = 50, best = null, low = null, bestN = 0, lowN = 0;
+  daily.forEach(function (x) {
+    if (!best || x.percentage > best.percentage) { best = x; bestN = 1; } else if (x.percentage === best.percentage) bestN++;
+    if (!low || x.percentage < low.percentage) { low = x; lowN = 1; } else if (x.percentage === low.percentage) lowN++;
+  });
+  var tie = function (n) { return n > 1 ? '  (+' + (n - 1) + ' more day' + (n > 2 ? 's' : '') + ')' : ''; };
+  var miss = d.missingDays || [];
+  var cells = multi ? [
+    ['Best attendance day', fmtPct(best.percentage), fmtDow(best.date) + tie(bestN), { accent: COL.ok }],
+    ['Lowest attendance day', fmtPct(low.percentage), fmtDow(low.date) + tie(lowN), { accent: COL.bad }]
+  ] : [
+    ['Recorded day', fmtPct(best.percentage), fmtDow(best.date), { accent: COL.ok }],
+    ['Present / recorded', fmtInt(best.present) + ' / ' + fmtInt(best.total), 'on the only recorded day', { accent: COL.navy }]
+  ];
+  cells.push(['Attendance records submitted', fmtInt(d.meta.recordCount), 'for this class in the period', { accent: COL.navy }]);
+  cells.push(['Missing submissions', fmtInt(miss.length), miss.length ? 'school days with no record' : 'no gaps found', { accent: miss.length ? COL.warn : COL.ok }]);
+  cells.forEach(function (t, i) { self.tile(self.mx + (i % 2) * (hw + gap), hy + Math.floor(i / 2) * (hh + gap), hw, hh, t[0], t[1], t[2], t[3]); });
+  this.y = hy + 2 * hh + gap + 12;
+  if (miss.length) {
+    var show = miss.slice(0, 10).map(function (x) { return fmtShort(x, true); }).join(', ') + (miss.length > 10 ? ' and ' + (miss.length - 10) + ' more' : '');
+    this.note('Dates with no submission: ' + show + '.', 8);
+  }
+  this.note('A school day is a date on which at least one class submitted attendance. Weekends and closures when no class submitted are not counted as missing.');
+  this.y += 14;
+
+  /* 5. daily register */
+  this.ensure(34 + 28 + 3 * 21);
+  this.sectionTitle('Daily attendance register');
+  this.y += 2;
+  var cols = [
+    { label: 'Date', w: 0.215, kind: 'text' },
+    { label: 'Boys\nPresent', w: 0.105, kind: 'int' }, { label: 'Boys\nAbsent', w: 0.105, kind: 'int' },
+    { label: 'Girls\nPresent', w: 0.105, kind: 'int' }, { label: 'Girls\nAbsent', w: 0.105, kind: 'int' },
+    { label: 'Total\nPresent', w: 0.105, kind: 'int' }, { label: 'Total\nAbsent', w: 0.105, kind: 'int' },
+    { label: 'Attendance\n%', w: 0.155, kind: 'pct' }
+  ];
+  var rows = daily.map(function (x) {
+    return { kind: 'data', pct: x.percentage, cells: [fmtDow(x.date), fmtInt(x.boysPresent), fmtInt(x.boysAbsent), fmtInt(x.girlsPresent), fmtInt(x.girlsAbsent), fmtInt(x.present), fmtInt(x.absent), fmtPct(x.percentage)] };
+  });
+  rows.push({ kind: 'total', pct: s.percentage, cells: ['TOTAL', fmtInt(s.boysPresent), fmtInt(s.boysAbsent), fmtInt(s.girlsPresent), fmtInt(s.girlsAbsent), fmtInt(s.present), fmtInt(s.absent), fmtPct(s.percentage)] });
+  this.table(cols, rows, { hdrH: 28, rowH: 20 });
+};
+
+/* Line chart of daily attendance %, drawn as vector graphics. */
+Report.prototype.trend = function (daily, avg) {
+  var pg = this.pg, x = this.mx, y = this.y + 2, w = this.tw, h = 168, n = daily.length;
+  pg.box(x, y, w, h, { fill: COL.white, stroke: COL.line, lw: 0.8, r: 6 });
+
+  var vals = daily.map(function (r) { return r.percentage; });
+  var mn = Math.min.apply(null, vals), mx = Math.max.apply(null, vals);
+  var hi = Math.max(100, Math.ceil(mx / 5) * 5), lo = Math.max(0, Math.floor((mn - 4) / 5) * 5);
+  if (hi - lo < 10) lo = Math.max(0, hi - 10);
+  var span = hi - lo, step = span <= 20 ? 5 : span <= 50 ? 10 : 20;
+  var px0 = x + 44, px1 = x + w - 16, py0 = y + 34, py1 = y + h - 32;
+  var X = function (i) { return px0 + 8 + i * (px1 - px0 - 16) / (n - 1); };
+  var Y = function (v) { return py1 - (v - lo) / span * (py1 - py0); };
+
+  var g, firstG = Math.ceil(lo / step) * step;
+  for (g = firstG; g <= hi; g += step) {
+    pg.line(px0, Y(g), px1, Y(g), g === lo ? '#b9c3d8' : '#e6ebf4', g === lo ? 0.9 : 0.6);
+    pg.text(g + '%', px0 - 6, Y(g) + 2.6, { size: 7.5, color: COL.mut, align: 'r' });
+  }
+
+  var pts = vals.map(function (v, i) { return [X(i), Y(v)]; });
+  pg.poly([[pts[0][0], py1]].concat(pts, [[pts[n - 1][0], py1]]), COL.pri, null, 0, true, 'GS2');
+  pg.line(px0, Y(avg), px1, Y(avg), COL.warn, 1, '4 3');
+  pg.poly(pts, null, COL.pri, 1.7, false);
+  if (n <= 45) pts.forEach(function (p) { pg.circle(p[0], p[1], 2.1, COL.white, COL.pri, 1.1); });
+
+  var bi = vals.indexOf(mx), li = vals.indexOf(mn);
+  var label = function (i, col, above) {
+    var t = fmtPct(vals[i]), tw = textW(t, 'B', 7.5), px = pts[i][0], py = pts[i][1];
+    var room = above ? py - py0 >= 14 : py1 - py >= 16;
+    pg.circle(px, py, 3.6, col, COL.white, 1);
+    if (room) {
+      var lx = Math.min(Math.max(px, px0 + 4 + tw / 2), px1 - 4 - tw / 2);
+      pg.text(t, lx, above ? py - 8 : py + 13, { font: 'B', size: 7.5, color: col, align: 'c' });
+    } else if (px + 8 + tw <= px1) {
+      pg.text(t, px + 8, py + 2.6, { font: 'B', size: 7.5, color: col });
+    } else {
+      pg.text(t, px - 8, py + 2.6, { font: 'B', size: 7.5, color: col, align: 'r' });
+    }
+  };
+  if (mx !== mn) { label(bi, COL.ok, true); label(li, COL.bad, false); } else label(bi, COL.ok, true);
+
+  var yrs = {}; daily.forEach(function (r) { yrs[String(r.date).slice(0, 4)] = 1; });
+  var withYear = Object.keys(yrs).length > 1, ticks = Math.min(n, 8), seen = {}, k;
+  for (k = 0; k < ticks; k++) {
+    var idx = ticks === 1 ? 0 : Math.round(k * (n - 1) / (ticks - 1));
+    if (seen[idx]) continue; seen[idx] = 1;
+    pg.line(X(idx), py1, X(idx), py1 + 3, '#b9c3d8', 0.8);
+    pg.text(fmtShort(daily[idx].date, withYear), X(idx), py1 + 13, { size: 7.5, color: COL.mut, align: 'c' });
+  }
+  pg.text('Recorded days (' + fmtShort(daily[0].date, true) + ' \u2013 ' + fmtShort(daily[n - 1].date, true) + ')', (px0 + px1) / 2, y + h - 6, { font: 'I', size: 7, color: COL.mut, align: 'c' });
+
+  /* legend */
+  var lx = px0, ly = y + 17;
+  var item = function (draw, text) { draw(lx); lx += 26; lx += pg.text(text, lx, ly + 2.6, { size: 7.8, color: COL.text }) + 16; };
+  item(function (a) { pg.line(a, ly, a + 18, ly, COL.pri, 1.7); }, 'Daily attendance %');
+  item(function (a) { pg.line(a, ly, a + 18, ly, COL.warn, 1, '4 3'); }, 'Period average ' + fmtPct(avg));
+  item(function (a) { pg.circle(a + 9, ly, 3.2, COL.ok); }, 'Best day');
+  item(function (a) { pg.circle(a + 9, ly, 3.2, COL.bad); }, 'Lowest day');
+  this.y = y + h;
+};
+
+/* Footer, page numbers and watermark on every page (run once the page count is known). */
+Report.prototype.finish = function () {
+  var self = this, total = this.pages.length, d = this.data, name = this.S.name;
+  this.pages.forEach(function (pg, i) {
+    var fy = self.H - 40, W = self.W, mx = self.mx;
+    pg.line(mx, fy, W - mx, fy, COL.line, 0.8);
+    var pageTxt = 'Page ' + (i + 1) + ' of ' + total, pw = textW(pageTxt, 'B', 8.5) + 22;
+    pg.box(W - mx - pw, fy + 8, pw, 17, { fill: COL.soft, r: 4 });
+    pg.text(pageTxt, W - mx - pw / 2, fy + 19.6, { font: 'B', size: 8.5, color: COL.navy, align: 'c' });
+    var left = 'Generated on ' + d.generatedAt + (d.generatedBy ? ' by ' + d.generatedBy : '') + '  |  School Attendance System';
+    pg.text(ellipsize(left, 'I', 7.8, W - 2 * mx - pw - 16), mx, fy + 19.6, { font: 'I', size: 7.8, color: COL.mut });
+
+    /* diagonal watermark with the school name */
+    var diag = Math.sqrt(W * W + self.H * self.H), ang = Math.atan2(self.H, W) * 180 / Math.PI;
+    var size = 92;
+    while (size > 24 && textW(name, 'B', size) > diag * 0.5) size -= 2;
+    pg.textRot(name, W / 2, self.H / 2, ang, 'B', size, COL.navy, 'GS1');
+  });
+};
+
+/* Build the complete PDF. Resolves to a Uint8Array. */
+function buildPdf(data, school, logo) {
+  var R = new Report(data, school, logo || null);
+  if (R.isAll) R.buildAll(); else R.buildClass();
+  R.finish();
+  var meta = {
+    title: school.name + ' - ' + R.title + (R.isAll ? '' : ' - ' + data.className) + ' (' + R.period + ')',
+    author: school.name, subject: R.title, created: new Date()
+  };
+  return serialize(R.pages, R.W, R.H, meta, logo || null).then(function (bytes) { return { bytes: bytes, pages: R.pages.length }; });
+}
+
+/* ---------- logo loading ---------- */
+function loadImage(src, cors) {
+  return new Promise(function (res, rej) {
+    var img = new Image(), t = setTimeout(function () { rej(new Error('timeout')); }, 10000);
+    if (cors) img.crossOrigin = 'anonymous';
+    img.onload = function () { clearTimeout(t); res(img); };
+    img.onerror = function () { clearTimeout(t); rej(new Error('load')); };
+    img.src = src;
+  });
+}
+function rasterize(img) {
+  var w = img.naturalWidth || img.width, h = img.naturalHeight || img.height;
+  if (!w || !h) throw new Error('empty image');
+  var sc = Math.min(1, 360 / Math.max(w, h)), cw = Math.max(1, Math.round(w * sc)), ch = Math.max(1, Math.round(h * sc));
+  var cv = document.createElement('canvas'); cv.width = cw; cv.height = ch;
+  var ctx = cv.getContext('2d'); ctx.imageSmoothingQuality = 'high'; ctx.drawImage(img, 0, 0, cw, ch);
+  var px = ctx.getImageData(0, 0, cw, ch).data;            // throws if the canvas is tainted
+  var n = cw * ch, rgbBytes = new Uint8Array(n * 3), al = new Uint8Array(n), hasAlpha = false, i;
+  for (i = 0; i < n; i++) {
+    rgbBytes[i * 3] = px[i * 4]; rgbBytes[i * 3 + 1] = px[i * 4 + 1]; rgbBytes[i * 3 + 2] = px[i * 4 + 2];
+    al[i] = px[i * 4 + 3]; if (al[i] !== 255) hasAlpha = true;
+  }
+  return { w: cw, h: ch, rgb: rgbBytes, alpha: hasAlpha ? al : null };
+}
+/* Try the browser first; if the logo lives on another site the browser may refuse to read it,
+   so fall back to the admin-only getLogoForPdf() helper that already exists in Code.gs. */
+function getLogo(src, token) {
+  src = String(src || '').trim();
+  if (!src) return Promise.resolve(null);
+  return loadImage(src, !/^data:/i.test(src)).then(rasterize).catch(function () {
+    if (!/^https:\/\//i.test(src)) return null;
+    return callServer('getLogoForPdf', [token, src])
+      .then(function (r) { return loadImage('data:' + r.mime + ';base64,' + r.data, false); })
+      .then(rasterize)
+      .catch(function () { return null; });
+  });
+}
+
+function callServer(fn, args) {
+  return new Promise(function (resolve, reject) {
+    var runner = google.script.run.withSuccessHandler(resolve).withFailureHandler(reject);
+    runner[fn].apply(runner, args);
+  });
+}
+
+/* ---------- button handler ---------- */
+var busy = false;
+
+function downloadPdfReport(btn) {
+  if (busy) return;
+  var m = $('reportMessage'), start = $('reportStart').value, end = $('reportEnd').value, cf = $('reportClassFilter').value;
+  m.className = 'info';
+  if (!start) { m.textContent = 'Please select a report start date.'; return; }
+  if (!end) { m.textContent = 'Please select a report end date.'; return; }
+  if (start > end) { m.textContent = 'The start date cannot be after the end date.'; return; }
+  if (!currentUser || currentUser.role !== 'ADMIN') { m.textContent = 'Only administrators can download reports.'; return; }
+  var S = window.SCHOOL || {};
+  if (!String(S.name || '').trim()) { m.textContent = 'School details could not be found. Please check school-details.html.'; return; }
+
+  busy = true;
+  if (btn) btn.classList.add('busy');
+  m.textContent = 'Generating PDF report...';
+  var token = currentUser.token;
+  var release = function () { busy = false; if (btn) btn.classList.remove('busy'); };
+
+  callServer('getPdfReportData', [token, start, end, cf]).then(function (data) {
+    if (!data || data.empty) {
+      m.textContent = (data && data.message) || 'No attendance records were found.';
+      toast(m.textContent, 'info');
+      return null;
+    }
+    m.textContent = 'Building PDF...';
+    return getLogo(S.logo, token).then(function (logo) { return buildPdf(data, SCHOOL_INFO, logo); }).then(function (res) {
+      var name = (sanitizeFilename(SCHOOL_INFO.name) || 'school') + '-attendance-' + start + '-to-' + end + '-' +
+        (cf === 'ALL' ? 'all-classes' : sanitizeFilename(cf)) + '.pdf';
+      saveBlob(new Blob([res.bytes], { type: 'application/pdf' }), name);
+      m.className = 'info ok';
+      m.textContent = 'PDF report downloaded successfully (' + res.pages + ' page' + (res.pages === 1 ? '' : 's') + ').';
+      toast('PDF report downloaded successfully.');
+    });
+  }).catch(function (e) {
+    var msg = (e && e.message) || 'The PDF report could not be created.';
+    if (/session has expired/i.test(msg)) { handleErr(e); return; }
+    m.className = 'info';
+    m.textContent = msg;
+    toast(msg, 'err');
+  }).then(release, release);
+}
+
+function saveBlob(blob, filename) {
+  var url = URL.createObjectURL(blob), a = document.createElement('a');
+  a.href = url; a.download = filename;
+  document.body.appendChild(a); a.click(); document.body.removeChild(a);
+  setTimeout(function () { URL.revokeObjectURL(url); }, 4000);
+}
+
+window.downloadPdfReport = downloadPdfReport;
+window.SchoolPdfReport = { build: buildPdf, getLogo: getLogo, textW: textW, toWin: toWin };
+
+})();
+</script>
+  </body>
+</html>
